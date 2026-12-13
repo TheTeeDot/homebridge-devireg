@@ -82,10 +82,22 @@ describe('ThermostatAccessory', () => {
     expect(value(accessory.getServiceById(S.TemperatureSensor, 'floor'), C.StatusFault)).toBe(C.StatusFault.GENERAL_FAULT);
   });
 
-  it('answers No Response while disconnected', async () => {
+  it('answers No Response before the first report and once unreachable, not during a short drop', async () => {
     const { device, accessory } = setup();
+    const thermostat = accessory.getService(S.Thermostat);
+    await expect(read(thermostat, C.CurrentTemperature)).rejects.toBe(hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE);
+    feed(
+      device,
+      packet(Code.SCHEDULER_CONTROL_INFO, Buffer.from([ControlState.AT_HOME])),
+      packet(Code.HEATING_TEMPERATURE_FLOOR, int16(2340)),
+    );
     device.connected = false;
-    await expect(read(accessory.getService(S.Thermostat), C.CurrentTemperature)).rejects.toBe(
+    await expect(read(thermostat, C.CurrentTemperature)).resolves.toBeCloseTo(23.4);
+    device.reachable = false;
+    (device as unknown as { notify(): void }).notify();
+    await expect(read(thermostat, C.CurrentTemperature)).rejects.toBe(hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE);
+    // Pushed to Home at once, not only on its next read
+    expect(accessory.getServiceById(S.TemperatureSensor, 'floor')!.getCharacteristic(C.CurrentTemperature).statusCode).toBe(
       hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE,
     );
   });

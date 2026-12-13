@@ -30,6 +30,12 @@ const RECONNECT_DELAY = 10_000;
 const MAX_RECONNECT_DELAY = 300_000;
 const PING_AFTER = 15_000;
 const STALE_AFTER = 30_000;
+/**
+ * How long a thermostat may be offline before it shows as No Response: the
+ * thermostats drop the cloud link now and then and are back within seconds.
+ */
+export const connectionTiming = { offlineGrace: 120_000 };
+
 /** How often to ask for the heater's total on-time, used for energy. */
 const ON_TIME_POLL = 60_000;
 const WATCHDOG_INTERVAL = 5_000;
@@ -266,6 +272,16 @@ export async function pair(
   return { privateKey: key.toString('hex'), houseName: config.houseName || 'DEVIreg', rooms };
 }
 
+/** "45 s", "2 min" or "3 h 5 min", for the log. */
+function duration(ms: number): string {
+  const seconds = Math.round(ms / 1_000);
+  if (seconds < 60) {
+    return `${seconds} s`;
+  }
+  const minutes = Math.round(seconds / 60);
+  return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+}
+
 /** Live state of one thermostat, kept up to date over its tunnel. */
 export class Thermostat extends EventEmitter<{ update: [] }> {
   readonly peerId: string;
@@ -274,7 +290,16 @@ export class Thermostat extends EventEmitter<{ update: [] }> {
   private readonly heaterPowerOverride: number | undefined;
   private lastOnTimePoll = 0;
   connected = false;
+  /**
+   * False once the thermostat has been offline for longer than
+   * connectionTiming.offlineGrace; controllers then show it as not responding.
+   */
+  reachable = true;
+  /** ms offline before reachable turns false; set from the plugin config. */
+  offlineGrace = connectionTiming.offlineGrace;
   lastError: string | null = null;
+  private downSince: number | null = null;
+  private offlineTimer: NodeJS.Timeout | null = null;
   messagesReceived = 0;
   private tunnel: Tunnel | null = null;
   private stopping = false;
@@ -411,6 +436,9 @@ export class Thermostat extends EventEmitter<{ update: [] }> {
 
   start(): void {
     this.stopping = false;
+    if (!this.connected) {
+      this.wentDown();
+    }
     this.running ??= this.run().finally(() => {
       this.running = null;
     });
@@ -418,6 +446,10 @@ export class Thermostat extends EventEmitter<{ update: [] }> {
 
   async stop(): Promise<void> {
     this.stopping = true;
+    if (this.offlineTimer) {
+      clearTimeout(this.offlineTimer);
+      this.offlineTimer = null;
+    }
     this.wakeUp?.();
     this.closeTunnel();
     await this.running;
@@ -439,7 +471,39 @@ export class Thermostat extends EventEmitter<{ update: [] }> {
     }
     if (this.connected) {
       this.connected = false;
+      this.wentDown();
       this.notify();
+    }
+  }
+
+  /** Start the clock that marks the thermostat unreachable if it stays down. */
+  private wentDown(): void {
+    this.downSince ??= Date.now();
+    this.offlineTimer ??= setTimeout(() => {
+      this.offlineTimer = null;
+      if (this.connected || this.stopping) {
+        return;
+      }
+      this.reachable = false;
+      this.log.warn(
+        `Thermostat ${this.name} has been offline for ${duration(Date.now() - this.downSince!)} (${this.lastError ?? 'no connection'}). ` +
+          'It shows as not responding until it reconnects; retrying in the background.',
+      );
+      this.notify();
+    }, this.offlineGrace);
+  }
+
+  /** Called once a session is up. */
+  private cameBack(): void {
+    if (this.offlineTimer) {
+      clearTimeout(this.offlineTimer);
+      this.offlineTimer = null;
+    }
+    const since = this.downSince;
+    this.downSince = null;
+    if (!this.reachable) {
+      this.reachable = true;
+      this.log.info(`Thermostat ${this.name} is back online after ${duration(Date.now() - (since ?? Date.now()))}`);
     }
   }
 
@@ -453,9 +517,8 @@ export class Thermostat extends EventEmitter<{ update: [] }> {
         }
         this.failures += 1;
         this.lastError = `${(err as Error).name}: ${(err as Error).message}`;
-        // Keep the log quiet while it stays offline
-        const logFn = this.failures <= 3 ? this.log.warn : this.log.debug;
-        logFn.call(this.log, `Thermostat ${this.name} offline: ${this.lastError}`);
+        // One line is logged if it stays down (see wentDown); retries stay in the debug log
+        this.log.debug(`Thermostat ${this.name}: connection attempt failed: ${this.lastError}`);
       }
       this.closeTunnel();
       if (this.stopping) {
@@ -483,10 +546,15 @@ export class Thermostat extends EventEmitter<{ update: [] }> {
     this.tunnel = tunnel;
     this.lastPacket = Date.now();
     this.connected = true;
+    this.cameBack();
     this.lastOnTimePoll = Date.now();
     this.lastError = null;
     this.failures = 0;
-    this.log.info(`Connected to thermostat ${this.name}`);
+    if (this.messagesReceived === 0) {
+      this.log.info(`Connected to thermostat ${this.name}`);
+    } else {
+      this.log.debug(`Reconnected to thermostat ${this.name}`);
+    }
     this.notify();
     let first = true;
     const watchdog = setInterval(() => this.watchdog(tunnel), WATCHDOG_INTERVAL);
@@ -509,7 +577,8 @@ export class Thermostat extends EventEmitter<{ update: [] }> {
     const idle = Date.now() - this.lastPacket;
     if (idle > STALE_AFTER) {
       // Closing the tunnel ends the receive loop, which reconnects
-      this.log.warn(`Thermostat ${this.name} silent for ${Math.round(idle / 1000)}s, reconnecting`);
+      this.lastError = `silent for ${Math.round(idle / 1000)} s`;
+      this.log.debug(`Thermostat ${this.name} silent for ${Math.round(idle / 1000)}s, reconnecting`);
       tunnel.close();
     } else if (Date.now() - this.lastOnTimePoll >= ON_TIME_POLL) {
       // The on-time is only sent on connect, so ask for it now and then; this

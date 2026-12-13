@@ -96,6 +96,12 @@ export class DeviRegPlatform {
         const house = rooms.length
             ? new DeviRegHouse(this.config.privateKey.trim().toLowerCase(), rooms, { log: this.log, servers: serversFromEnv() })
             : null;
+        const offlineAfter = Number(this.config.offlineAfter ?? 2);
+        if (house && Number.isFinite(offlineAfter) && offlineAfter >= 0) {
+            for (const thermostat of house.thermostats.values()) {
+                thermostat.offlineGrace = Math.round(offlineAfter * 60_000);
+            }
+        }
         this.house = house;
         // HomeKit (HAP)
         const wantedHap = new Set();

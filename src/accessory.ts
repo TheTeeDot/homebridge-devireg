@@ -121,8 +121,9 @@ export class ThermostatAccessory {
 
   // Reads
 
+  /** Reads answer No Response once the thermostat is unreachable, or before it has reported. */
   private ensureConnected(): void {
-    if (!this.device.connected) {
+    if (!this.device.reachable || this.device.mode === undefined) {
       throw new this.platform.api.hap.HapStatusError(this.platform.api.hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE);
     }
   }
@@ -270,8 +271,21 @@ export class ThermostatAccessory {
       info.updateCharacteristic(C.HardwareRevision, d.hardware);
     }
 
+    if (!d.reachable) {
+      // Show No Response now, not only when Home next reads
+      const noResponse = new this.platform.api.hap.HapStatusError(
+        this.platform.api.hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE,
+      );
+      this.thermostat.updateCharacteristic(C.CurrentTemperature, noResponse);
+      this.floorSensor?.updateCharacteristic(C.CurrentTemperature, noResponse);
+      this.roomSensor?.updateCharacteristic(C.CurrentTemperature, noResponse);
+      this.windowSensor?.updateCharacteristic(C.ContactSensorState, noResponse);
+      this.vacationSwitch?.updateCharacteristic(C.On, noResponse);
+      this.frostSwitch?.updateCharacteristic(C.On, noResponse);
+      return;
+    }
     if (!d.connected) {
-      // Reads now answer "No Response"; nothing to push
+      // Briefly offline: keep showing the last values
       return;
     }
 

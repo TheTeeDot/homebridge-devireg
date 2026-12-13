@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A thermostat offline for longer than `offlineAfter` minutes (default 2) shows as not responding in Home (Matter: Reachable off and readings cleared; HomeKit: No Response), and comes back on its own when it reconnects. The log gets one line when it goes offline and one when it is back; retries are in the debug log.
 - Over Matter, the floor and room sensors, window sensor and switches are now separate accessories, so Apple Home shows each thermostat as its own tile; Apple Home grouped them into one tile that couldn't be split, sometimes with a sensor on it. Option `groupExtras` keeps the old layout.
 - Estimated power and energy over Matter, for Apple Home's Energy view: heater power while heating, and lifetime on-time × heater power (like the DEVIsmart app). Optional per-thermostat heater power for external relays. Option `energy` to turn it off.
 

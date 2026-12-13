@@ -89,6 +89,8 @@ export class MatterThermostat {
   private pending: { value: number; timer: NodeJS.Timeout } | null = null;
   private lastState = '';
   private lastEnergy: { value: number; at: number } | null = null;
+  /** What controllers were last told about reachability (registering says reachable). */
+  private shownReachable = true;
   private energyTimer: NodeJS.Timeout | null = null;
   private registered = false;
   private info: { serialNumber?: string; firmware?: string };
@@ -259,6 +261,7 @@ export class MatterThermostat {
     await this.matter.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, this.buildAll());
     this.registered = true;
     this.lastState = '';
+    this.shownReachable = true;
     this.refresh();
   }
 
@@ -386,6 +389,9 @@ export class MatterThermostat {
     }
     const d = this.device;
     this.updateInfo();
+    if (d.reachable !== this.shownReachable) {
+      this.setReachable(d.reachable);
+    }
     if (!d.connected || d.mode === undefined) {
       return;
     }
@@ -434,6 +440,44 @@ export class MatterThermostat {
         }
       }
     }
+  }
+
+  /**
+   * Tell controllers a thermostat is (un)reachable, on the thermostat and on
+   * each extra published on its own. While unreachable the readings are
+   * cleared too, so a controller that ignores reachability shows no value
+   * rather than a stale one; on return everything is sent again.
+   */
+  private setReachable(reachable: boolean): void {
+    this.shownReachable = reachable;
+    const uuids = this.uuids;
+    for (const uuid of uuids) {
+      void this.matter.updateAccessoryState(uuid, 'bridgedDeviceBasicInformation', { reachable });
+    }
+    if (reachable) {
+      this.lastState = '';
+      return;
+    }
+    void this.matter.updateAccessoryState(this.uuid, 'thermostat', {
+      localTemperature: null,
+      thermostatRunningState: { heat: false },
+    });
+    if (this.energyEnabled) {
+      void this.matter.updateAccessoryState(this.uuid, 'electricalPowerMeasurement', { activePower: null });
+    }
+    for (const part of this.extras()) {
+      if (part.deviceType !== this.matter.deviceTypes.TemperatureSensor) {
+        continue;
+      }
+      const attributes = { measuredValue: null };
+      if (this.grouped) {
+        void this.matter.updateAccessoryState(this.uuid, 'temperatureMeasurement', attributes, part.id);
+      } else {
+        void this.matter.updateAccessoryState(this.extraUuid(part.id), 'temperatureMeasurement', attributes);
+      }
+    }
+    // Send everything again once it is back
+    this.lastState = '';
   }
 
   private updateInfo(): void {

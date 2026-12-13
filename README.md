@@ -78,6 +78,18 @@ on cancels them.
 
 Serial number, firmware and hardware revision come from the thermostat.
 
+### When a thermostat is offline
+
+The thermostats drop their cloud connection now and then and are back within
+seconds, so a short drop changes nothing in Home: the plugin reconnects in the
+background and Home keeps the last values. If a thermostat stays offline for
+longer than `offlineAfter` (2 minutes by default), the plugin logs one warning
+and the thermostat and its extras show as not responding. Over Matter that is
+the bridged device's Reachable flag, and the readings are cleared too, so Home
+shows no value rather than an old one. When it reconnects, the plugin logs
+that it is back and sends fresh readings. Changes made in Home while a
+thermostat is offline fail with an error instead of being lost silently.
+
 ### Options
 
 | Option | Default | |
@@ -86,6 +98,7 @@ Serial number, firmware and hardware revision come from the thermostat.
 | `heatMode` | `schedule` | Matter: what Heat switches to from Off (`schedule` or `manual`) |
 | `offMode` | `off` | What Off switches to: `off`, or `pause` (frost protection, which still heats if the floor nears freezing) |
 | `groupExtras` | `false` | Matter: publish the extras below as parts of the thermostat (one tile in Apple Home that can't be split) instead of separate accessories |
+| `offlineAfter` | `2` | Minutes a thermostat may be offline before it shows as not responding |
 | `energy` | `true` | Matter: estimated power and energy for Apple Home's Energy view |
 | `floorSensor` | `true` | Floor temperature sensor, with a fault when the sensor is disconnected, shorted or overheated |
 | `roomSensor` | `false` | Room (air) temperature sensor |
