@@ -28,7 +28,10 @@ Things to know:
 
 1. Install **homebridge-devireg** from the Homebridge UI (or
    `npm install -g homebridge-devireg`). Until it is on npm, install it from
-   GitHub: `npm install -g github:TheTeeDot/homebridge-devireg`.
+   GitHub with
+   `npm install -g https://codeload.github.com/TheTeeDot/homebridge-devireg/tar.gz/refs/heads/main`
+   (a `github:` install of a global package can leave a broken link in some
+   npm versions).
 2. Open the plugin's settings. In the DEVIsmart app open **Settings > Share
    house > Generate OTP**, enter the code and select **Pair**. Keep the app
    open on that screen until pairing finishes.
