@@ -1,0 +1,60 @@
+{
+  "name": "homebridge-devireg",
+  "displayName": "DEVIreg Smart",
+  "version": "0.1.0",
+  "description": "Homebridge plugin for Danfoss DEVIreg Smart Wi-Fi floor heating thermostats, via the DEVIsmart cloud relay (SecureDeviceGrid).",
+  "type": "module",
+  "main": "dist/index.js",
+  "bin": {
+    "devireg-pair": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "!dist/**/*.test.*",
+    "homebridge-ui",
+    "config.schema.json",
+    "LICENSE",
+    "README.md",
+    "CHANGELOG.md"
+  ],
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json && chmod +x dist/cli.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "prepublishOnly": "npm run typecheck && npm test && npm run build"
+  },
+  "keywords": [
+    "homebridge-plugin",
+    "homebridge",
+    "homekit",
+    "danfoss",
+    "devi",
+    "devireg",
+    "devismart",
+    "thermostat",
+    "floor-heating"
+  ],
+  "license": "GPL-3.0-only",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TheTeeDot/homebridge-devireg.git"
+  },
+  "bugs": {
+    "url": "https://github.com/TheTeeDot/homebridge-devireg/issues"
+  },
+  "homepage": "https://github.com/TheTeeDot/homebridge-devireg#readme",
+  "engines": {
+    "homebridge": "^1.8.0 || ^2.0.0",
+    "node": "^22.12.0 || ^24 || ^26"
+  },
+  "dependencies": {
+    "@homebridge/plugin-ui-utils": "^2.3.1",
+    "tweetnacl": "^1.0.3"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "homebridge": "^2.5.1",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  }
+}

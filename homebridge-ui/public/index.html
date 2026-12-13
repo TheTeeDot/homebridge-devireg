@@ -1,0 +1,126 @@
+<div id="devireg">
+  <div class="card card-body mb-3" id="status" style="display: none">
+    <h5 class="card-title mb-1" id="status-title"></h5>
+    <p class="card-text mb-2" id="status-text"></p>
+    <div>
+      <button type="button" class="btn btn-sm btn-outline-primary" id="show-pairing">Pair again</button>
+    </div>
+  </div>
+
+  <div id="pairing" style="display: none">
+    <div class="card card-body mb-3">
+      <h5 class="card-title">Pair with the DEVIsmart app</h5>
+      <ol class="small mb-3">
+        <li>In the DEVIsmart app, open <b>Settings &gt; Share house &gt; Generate OTP</b>.</li>
+        <li>Enter the code below and select <b>Pair</b>.</li>
+        <li>Keep the app open on that screen until pairing finishes (up to a minute).</li>
+      </ol>
+      <form id="pair-form" autocomplete="off">
+        <div class="mb-2">
+          <label for="otp" class="form-label">One-time code</label>
+          <input type="text" class="form-control" id="otp" inputmode="numeric" placeholder="123-456-789" required />
+        </div>
+        <div class="mb-3">
+          <label for="name" class="form-label">Name shown in the app</label>
+          <input type="text" class="form-control" id="name" value="Homebridge" />
+        </div>
+        <button type="submit" class="btn btn-primary" id="pair-button">Pair</button>
+        <button type="button" class="btn btn-link" id="cancel-pairing" style="display: none">Cancel</button>
+      </form>
+    </div>
+
+    <details class="mb-3">
+      <summary>Import devi_config.json instead</summary>
+      <div class="card card-body mt-2">
+        <p class="small">
+          If you already use ha-devi-mqtt or devismart-mqtt, paste its <code>devi_config.json</code>. Homebridge then
+          uses the same key, so stop the other tool first: a thermostat accepts only about two connections at once.
+        </p>
+        <textarea class="form-control mb-2" id="import-text" rows="6" spellcheck="false"></textarea>
+        <button type="button" class="btn btn-secondary" id="import-button">Import</button>
+      </div>
+    </details>
+  </div>
+</div>
+
+<script>
+  (async () => {
+    const $ = (id) => document.getElementById(id);
+    let config = (await homebridge.getPluginConfig())[0];
+    if (!config) {
+      // Save a config block right away: Homebridge only offers child bridge
+      // settings for a plugin that has one, and pairing can come later
+      config = { platform: 'DeviReg', name: 'DEVIreg Smart' };
+      await homebridge.updatePluginConfig([config]);
+      await homebridge.savePluginConfig();
+    }
+
+    const isPaired = (c) => /^[0-9a-f]{64}$/i.test(c.privateKey ?? '') && Array.isArray(c.rooms) && c.rooms.length > 0;
+
+    function render() {
+      const paired = isPaired(config);
+      $('status').style.display = paired ? '' : 'none';
+      $('pairing').style.display = paired ? 'none' : '';
+      $('cancel-pairing').style.display = paired ? '' : 'none';
+      if (paired) {
+        $('status-title').textContent = `Paired with ${config.houseName || 'your house'}`;
+        $('status-text').textContent = `Thermostats: ${config.rooms.map((r) => r.name || r.peerId.slice(0, 8)).join(', ')}`;
+        homebridge.showSchemaForm();
+      } else {
+        homebridge.hideSchemaForm();
+      }
+    }
+
+    async function save(result) {
+      // Keep names the user changed for thermostats that are still there
+      const oldNames = new Map((config.rooms ?? []).map((r) => [String(r.peerId).toLowerCase(), r.name]));
+      config = {
+        ...config,
+        platform: 'DeviReg',
+        name: config.name || 'DEVIreg Smart',
+        privateKey: result.privateKey,
+        houseName: result.houseName,
+        rooms: result.rooms.map((r) => ({ peerId: r.peerId, name: oldNames.get(r.peerId) || r.name })),
+      };
+      await homebridge.updatePluginConfig([config]);
+      await homebridge.savePluginConfig();
+      homebridge.toast.success(
+        `${result.rooms.length} thermostat(s) found. Restart the plugin's bridge to connect.`,
+        `Paired with ${result.houseName}`,
+      );
+      render();
+    }
+
+    async function run(button, path, body) {
+      button.disabled = true;
+      homebridge.showSpinner();
+      try {
+        await save(await homebridge.request(path, body));
+      } catch (err) {
+        homebridge.toast.error(err.message ?? String(err), 'Pairing failed');
+      } finally {
+        homebridge.hideSpinner();
+        button.disabled = false;
+      }
+    }
+
+    $('pair-form').addEventListener('submit', (event) => {
+      event.preventDefault();
+      run($('pair-button'), '/pair', { otp: $('otp').value, name: $('name').value });
+    });
+    $('import-button').addEventListener('click', () => run($('import-button'), '/import', { text: $('import-text').value }));
+    $('show-pairing').addEventListener('click', () => {
+      $('status').style.display = 'none';
+      $('pairing').style.display = '';
+      homebridge.hideSchemaForm();
+    });
+    $('cancel-pairing').addEventListener('click', render);
+
+    // Changes made in the options form below
+    homebridge.addEventListener('configChanged', (event) => {
+      config = event.data[0] ?? config;
+    });
+
+    render();
+  })();
+</script>

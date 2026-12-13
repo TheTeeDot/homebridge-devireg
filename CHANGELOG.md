@@ -1,0 +1,14 @@
+# Changelog
+
+## 0.1.0 (unreleased)
+
+First version, ported from [devireg-ha](https://github.com/infestdead/devireg-ha) 0.1.8.
+
+- SecureDeviceGrid client and DEVIreg Smart protocol in TypeScript.
+- Thermostats published over Matter (Homebridge 2.3+ with Matter on) or HomeKit.
+- Floor and room temperature sensors, open window sensor, vacation and frost protection switches.
+- Pairing with the DEVIsmart app from the plugin's settings page, or `devireg-pair` in a terminal; import of `devi_config.json`.
+- Pairing with the iOS DEVIsmart app: it sends the house by calling the plugin back, which devireg-ha does not answer ("couldn't send configuration"). Found by [ha-danfoss](https://github.com/soundvibe/ha-danfoss) PR #45.
+- Writes to the thermostat are limited to the settings the DEVIsmart app changes, at their exact sizes; setpoints outside 5 to 35 °C are refused.
+- Pause (frost protection) shows as Off in Apple Home, and a new "Turning off" option lets Off switch to pause instead of off.
+- The settings page saves the plugin's block on first open, so a child bridge can be set up before pairing.
