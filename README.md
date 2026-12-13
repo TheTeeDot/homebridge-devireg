@@ -62,7 +62,7 @@ Homebridge log or UI.
 | --- | --- | --- |
 | Thermostat | Off and Heat, target 5–35 °C in 0.5 °C steps | Off, Heat (manual) and Auto (weekly schedule) |
 | Turning on | Goes to the schedule, or manual (setting *Turning on*) | Heat = manual, Auto = schedule |
-| Extras | Parts of the same accessory | Extra services on the accessory |
+| Extras | Separate accessories (or parts of the thermostat with `groupExtras`) | Extra services on the accessory |
 | Energy in Apple Home | Planned (see below) | Not possible |
 
 In both, the current temperature is the sensor the thermostat regulates on
@@ -85,6 +85,7 @@ Serial number, firmware and hardware revision come from the thermostat.
 | `publishAs` | `auto` | `auto`, `matter` or `hap` |
 | `heatMode` | `schedule` | Matter: what Heat switches to from Off (`schedule` or `manual`) |
 | `offMode` | `off` | What Off switches to: `off`, or `pause` (frost protection, which still heats if the floor nears freezing) |
+| `groupExtras` | `false` | Matter: publish the extras below as parts of the thermostat (one tile in Apple Home that can't be split) instead of separate accessories |
 | `energy` | `true` | Matter: estimated power and energy for Apple Home's Energy view |
 | `floorSensor` | `true` | Floor temperature sensor, with a fault when the sensor is disconnected, shorted or overheated |
 | `roomSensor` | `false` | Room (air) temperature sensor |

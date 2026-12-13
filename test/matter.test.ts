@@ -53,7 +53,7 @@ afterEach(() => {
 
 describe('MatterThermostat', () => {
   it('registers a heating-only thermostat with its parts', async () => {
-    const { accessory } = await setup({ roomSensor: true, windowSensor: true, vacationSwitch: true });
+    const { accessory } = await setup({ roomSensor: true, windowSensor: true, vacationSwitch: true, groupExtras: true });
     expect(accessory.deviceType).toBe('Thermostat');
     expect(accessory.manufacturer).toBe('Danfoss');
     expect(accessory.clusters?.thermostat).toMatchObject({
@@ -65,8 +65,35 @@ describe('MatterThermostat', () => {
     expect(accessory.parts?.map((p) => p.id)).toEqual(['floor', 'room', 'window', 'vacation']);
   });
 
+  it('publishes the extras as separate accessories by default', async () => {
+    const house = new DeviRegHouse('cd'.repeat(32), [{ peerId: PEER, name: 'Bathroom' }]);
+    const device = house.thermostats.get(PEER)!;
+    device.connected = true;
+    const { matter, mock, registered } = fakeMatter();
+    const log = { info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn() };
+    const handler = new MatterThermostat(matter, { platform: 'DeviReg', frostProtectionSwitch: true }, device, log);
+    await handler.register();
+    expect(registered.map((a) => [a.displayName, a.deviceType, a.parts])).toEqual([
+      ['Bathroom', 'Thermostat', undefined],
+      ['Bathroom Floor', 'TemperatureSensor', undefined],
+      ['Bathroom Frost protection', 'OnOffOutlet', undefined],
+    ]);
+    expect(handler.uuids).toEqual(registered.map((a) => a.UUID));
+    expect(new Set(handler.uuids).size).toBe(3);
+
+    feed(
+      device,
+      packet(Code.SCHEDULER_CONTROL_INFO, Buffer.from([ControlState.AT_HOME])),
+      packet(Code.HEATING_TEMPERATURE_FLOOR, int16(2340)),
+    );
+    expect(mock.updateAccessoryState).toHaveBeenCalledWith(registered[1].UUID, 'temperatureMeasurement', { measuredValue: 2340 });
+    const setMode = vi.spyOn(device, 'setMode').mockImplementation(() => undefined);
+    await registered[2].handlers!.onOff!.on!(undefined as never, {} as never);
+    expect(setMode).toHaveBeenLastCalledWith('pause');
+  });
+
   it('pushes thermostat state', async () => {
-    const { device, mock } = await setup();
+    const { device, mock } = await setup({ groupExtras: true });
     feed(
       device,
       packet(Code.SCHEDULER_CONTROL_INFO, Buffer.from([ControlState.AT_HOME])),
@@ -227,7 +254,7 @@ describe('MatterThermostat', () => {
   });
 
   it('reports a disconnected thermostat as busy', async () => {
-    const { device, accessory } = await setup({ frostProtectionSwitch: true });
+    const { device, accessory } = await setup({ frostProtectionSwitch: true, groupExtras: true });
     feed(device, packet(Code.SCHEDULER_CONTROL_INFO, Buffer.from([ControlState.AT_HOME])));
     device.connected = false;
     const frost = accessory.parts!.find((p) => p.id === 'frost')!;

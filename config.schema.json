@@ -45,6 +45,12 @@
         ],
         "description": "What Off in Apple Home switches the thermostat to. A paused thermostat shows as Off either way; pause still heats if the floor nears freezing."
       },
+      "groupExtras": {
+        "title": "Group extras with the thermostat (Matter)",
+        "type": "boolean",
+        "default": false,
+        "description": "Publish the sensors and switches as parts of the thermostat instead of separate accessories. Apple Home then shows them as one tile that can't be split, and may put a sensor on it instead of the thermostat."
+      },
       "energy": {
         "title": "Energy (Matter)",
         "type": "boolean",
@@ -119,7 +125,7 @@
       "type": "fieldset",
       "title": "Extras",
       "expandable": true,
-      "items": ["floorSensor", "roomSensor", "windowSensor", "vacationSwitch", "frostProtectionSwitch", "heatMode", "offMode", "energy"]
+      "items": ["floorSensor", "roomSensor", "windowSensor", "vacationSwitch", "frostProtectionSwitch", "heatMode", "offMode", "energy", "groupExtras"]
     },
     {
       "type": "fieldset",

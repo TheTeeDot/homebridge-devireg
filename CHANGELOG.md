@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Over Matter, the floor and room sensors, window sensor and switches are now separate accessories, so Apple Home shows each thermostat as its own tile; Apple Home grouped them into one tile that couldn't be split, sometimes with a sensor on it. Option `groupExtras` keeps the old layout.
 - Estimated power and energy over Matter, for Apple Home's Energy view: heater power while heating, and lifetime on-time × heater power (like the DEVIsmart app). Optional per-thermostat heater power for external relays. Option `energy` to turn it off.
 
 ## 0.1.0 (unreleased)

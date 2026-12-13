@@ -5,9 +5,10 @@
  * The thermostat is a heating-only Matter Thermostat. Matter has no room for
  * the app's weekly schedule, so Heat means "on, in the mode set below", and a
  * setpoint change while the schedule runs holds that temperature until the
- * next schedule period, as the DEVIsmart app does. Optional extras are parts
- * of the same accessory: floor and room temperature sensors, a window
- * contact sensor, and vacation and frost protection switches.
+ * next schedule period, as the DEVIsmart app does. Optional extras (floor and
+ * room temperature sensors, a window contact sensor, vacation and frost
+ * protection switches) are accessories of their own, or parts of the
+ * thermostat with groupExtras.
  */
 import { DeviRegError, showsAsOff } from './api.js';
 import { Code } from './dominion.js';
@@ -85,8 +86,47 @@ export class MatterThermostat {
     get serialNumber() {
         return this.device.serialNumber ?? this.info.serialNumber ?? this.device.peerId.slice(0, 16);
     }
-    /** The accessory to register; also used again on each start. */
-    build() {
+    /**
+     * True to publish the extras as parts of the thermostat. Apple Home then
+     * groups them into one tile, which can't be split and may show a sensor
+     * instead of the thermostat, so they are separate accessories by default.
+     */
+    get grouped() {
+        return this.config.groupExtras ?? false;
+    }
+    /** UUID of an extra published as its own accessory. */
+    static extraUuidFor(matter, peerId, partId) {
+        return matter.uuid.generate(`devireg-matter:${peerId}:${partId}`);
+    }
+    /** Every accessory this thermostat registers. */
+    get uuids() {
+        const extras = this.grouped ? [] : this.extras().map((part) => this.extraUuid(part.id));
+        return [this.uuid, ...extras];
+    }
+    extraUuid(partId) {
+        return MatterThermostat.extraUuidFor(this.matter, this.device.peerId, partId);
+    }
+    /** The accessories to register; also used again on each start. */
+    buildAll() {
+        if (this.grouped) {
+            return [this.build()];
+        }
+        const extras = this.extras().map((part) => ({
+            UUID: this.extraUuid(part.id),
+            displayName: part.displayName ?? part.id,
+            deviceType: part.deviceType,
+            manufacturer: 'Danfoss',
+            model: 'DEVIreg Smart',
+            serialNumber: `${this.serialNumber}-${part.id}`,
+            firmwareRevision: this.info.firmware,
+            context: { peerId: this.device.peerId, part: part.id },
+            clusters: part.clusters,
+            handlers: part.handlers,
+        }));
+        return [this.build(), ...extras];
+    }
+    /** The floor sensor, switches and so on that the settings turn on. */
+    extras() {
         const m = this.matter;
         const d = this.device;
         const parts = [];
@@ -135,6 +175,13 @@ export class MatterThermostat {
         if (this.config.frostProtectionSwitch ?? false) {
             parts.push(modeSwitch(PART_FROST, 'Frost protection', 'pause'));
         }
+        return parts;
+    }
+    /** The thermostat accessory, with the extras as parts when grouped. */
+    build() {
+        const m = this.matter;
+        const d = this.device;
+        const parts = this.grouped ? this.extras() : [];
         return {
             UUID: this.uuid,
             displayName: d.name,
@@ -169,7 +216,7 @@ export class MatterThermostat {
     }
     /** Register (or re-register) with the bridge, then push the current state. */
     async register() {
-        await this.matter.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [this.build()]);
+        await this.matter.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, this.buildAll());
         this.registered = true;
         this.lastState = '';
         this.refresh();
@@ -328,7 +375,12 @@ export class MatterThermostat {
         }
         for (const [id, [cluster, attributes]] of Object.entries(parts)) {
             if (enabled[id] && (!previous || changed(previous[1][id], parts[id]))) {
-                void this.matter.updateAccessoryState(this.uuid, cluster, attributes, id);
+                if (this.grouped) {
+                    void this.matter.updateAccessoryState(this.uuid, cluster, attributes, id);
+                }
+                else {
+                    void this.matter.updateAccessoryState(this.extraUuid(id), cluster, attributes);
+                }
             }
         }
     }

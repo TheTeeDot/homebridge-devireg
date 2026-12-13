@@ -36,6 +36,8 @@ export interface DeviRegConfig extends PlatformConfig {
   rooms?: RoomConfig[];
   /** Add a temperature sensor with the floor reading (default true). */
   floorSensor?: boolean;
+  /** Matter only: publish the extras as parts of the thermostat (one grouped tile in Apple Home) instead of separate accessories. */
+  groupExtras?: boolean;
   /** Matter only: report estimated power and energy (default true). */
   energy?: boolean;
   /** Add a temperature sensor with the room (air) reading (default false). */

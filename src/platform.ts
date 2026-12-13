@@ -156,7 +156,7 @@ export class DeviRegPlatform implements DynamicPlatformPlugin {
         const uuid = MatterThermostat.uuidFor(api, room.peerId);
         const cached = this.cachedMatter.get(uuid)?.context as MatterContext | undefined;
         const handler = new MatterThermostat(api, this.config, house.thermostats.get(room.peerId)!, this.log, cached);
-        wantedMatter.add(uuid);
+        handler.uuids.forEach((id) => wantedMatter.add(id));
         this.handlers.push(handler);
         if (!cached) {
           this.log.info(`Adding thermostat ${room.name} (Matter)`);
