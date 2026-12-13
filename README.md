@@ -32,10 +32,15 @@ Things to know:
    `npm install -g https://codeload.github.com/TheTeeDot/homebridge-devireg/tar.gz/refs/heads/main`
    (a `github:` install of a global package can leave a broken link in some
    npm versions).
-2. Open the plugin's settings. In the DEVIsmart app open **Settings > Share
+2. Open the plugin's settings and close them again with **Save**. This adds
+   the plugin's block to `config.json`, so the plugin's menu now offers
+   **Bridge Settings**: turn on a child bridge there (with Matter, if you
+   want Apple Home's Matter features) and restart Homebridge.
+3. Open the plugin's settings again. In the DEVIsmart app open **Settings > Share
    house > Generate OTP**, enter the code and select **Pair**. Keep the app
-   open on that screen until pairing finishes.
-3. Run the plugin as a child bridge, and restart it.
+   open on that screen until pairing finishes. Both the iOS and the Android
+   app work.
+4. Restart the plugin's child bridge.
 
 Without the Homebridge UI, run `npx devireg-pair` and paste the printed block
 into the `platforms` list of `config.json`.

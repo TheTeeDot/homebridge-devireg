@@ -18,7 +18,7 @@ import { Grid, generatePrivateKey, timing } from '../src/sdg/grid.js';
 import { ProtocolError } from '../src/sdg/errors.js';
 import * as proto from '../src/sdg/proto.js';
 import { type Log } from '../src/sdg/log.js';
-import { FakeGrid, FakePhone, FakeThermostat, int16, packet, uint32 } from './fakeSdg.js';
+import { FakeGrid, FakeIosPhone, FakePhone, FakeThermostat, int16, packet, uint32 } from './fakeSdg.js';
 
 const original = { ...timing, configRetryDelays: [...timing.configRetryDelays] };
 afterEach(() => {
@@ -248,6 +248,7 @@ describe('against a fake grid', () => {
   function fakePairing(phone: FakePhone): void {
     vi.spyOn(Grid.prototype, 'pairRemote').mockResolvedValue(Buffer.from(phone.peerId, 'hex'));
     timing.configRetryDelays = [0, 0, 0, 0];
+    timing.callbackTimeout = 300;
   }
 
   it('retries when the app hangs up, keeping the key', async () => {
@@ -285,20 +286,41 @@ describe('against a fake grid', () => {
     expect(grid.calls.length).toBe(timing.configRetryDelays.length + 1);
   });
 
-  it('ignores and reports an incoming call from the app', async () => {
+  it('refuses an unexpected call from the app and reports it', async () => {
     const phone = new FakePhone();
     grid = new FakeGrid(phone);
-    grid.callBackProtocol = 'dominion-configuration-1.0';
+    grid.callBackProtocol = 'something-else-1.0';
     const servers = await grid.start();
     fakePairing(phone);
     const log = recordingLog();
     await expect(pair('123-456-789', 'Homebridge', { servers, log })).rejects.toThrow(AppClosedConnection);
-    expect(grid.callReplies).toEqual([]);
-    expect(log.lines.some((l) => l.startsWith(`Incoming call from ${phone.peerId.slice(0, 8)}`))).toBe(true);
+    expect(grid.callReplies.length).toBeGreaterThan(0);
+    expect(grid.callReplies.every((reply) => reply.get(2) === 0)).toBe(true);
     const summary = log.lines.filter((l) => l.includes('Fetching the house failed'));
     expect(summary.length).toBe(1);
     expect(summary[0]).toContain('Peer closed the connection');
-    expect(summary[0]).toContain(`${phone.peerId.slice(0, 8)}… (dominion-configuration-1.0)`);
+    expect(summary[0]).toContain(`${phone.peerId.slice(0, 8)}… (something-else-1.0)`);
+  });
+
+  it('receives the house when the iOS app calls back', async () => {
+    const phone = new FakeIosPhone(HOUSE);
+    grid = new FakeGrid(phone);
+    const servers = await grid.start();
+    // Pairing itself is simulated; like the real one, it registers the phone
+    vi.spyOn(Grid.prototype, 'pairRemote').mockImplementation(async function (this: Grid) {
+      this['startAcceptingCalls']();
+      this.registerPairings([Buffer.from(phone.peerId, 'hex')]);
+      return Buffer.from(phone.peerId, 'hex');
+    });
+    timing.configRetryDelays = [0, 0, 0, 0];
+    const result = await pair('123-456-789', 'Homebridge', { servers });
+    expect(result.houseName).toBe('Flat');
+    expect(result.rooms).toEqual([{ peerId: 'ab'.repeat(32), name: 'Bath' }]);
+    expect(grid.pairings[0].map((p) => p.toString('hex'))).toEqual([phone.peerId]);
+    expect(grid.callReplies.map((reply) => [reply.get(1), reply.get(2)])).toEqual([[42, 1]]);
+    // The app drops a call whose REDY is empty
+    expect(phone.readyPayload).toEqual(Buffer.from([0]));
+    expect(JSON.parse(phone.callbackRequests[0].toString())).toMatchObject({ phoneName: 'Homebridge', chunkedMessage: true });
   });
 
   it('reports a silent app', async () => {

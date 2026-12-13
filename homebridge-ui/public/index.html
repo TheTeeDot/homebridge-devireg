@@ -46,7 +46,14 @@
 <script>
   (async () => {
     const $ = (id) => document.getElementById(id);
-    let config = (await homebridge.getPluginConfig())[0] ?? { platform: 'DeviReg', name: 'DEVIreg Smart' };
+    let config = (await homebridge.getPluginConfig())[0];
+    if (!config) {
+      // Save a config block right away: Homebridge only offers child bridge
+      // settings for a plugin that has one, and pairing can come later
+      config = { platform: 'DeviReg', name: 'DEVIreg Smart' };
+      await homebridge.updatePluginConfig([config]);
+      await homebridge.savePluginConfig();
+    }
 
     const isPaired = (c) => /^[0-9a-f]{64}$/i.test(c.privateKey ?? '') && Array.isArray(c.rooms) && c.rooms.length > 0;
 

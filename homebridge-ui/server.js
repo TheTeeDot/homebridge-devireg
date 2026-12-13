@@ -4,11 +4,12 @@ import { HomebridgePluginUiServer, RequestError } from '@homebridge/plugin-ui-ut
 
 import { PairingError, generatePrivateKey, importDeviConfig, pairWithOtp } from '../dist/pairing.js';
 
+// Pairing is rare and hard to debug from afar, so every step goes to the log
 const log = {
-  debug: () => undefined,
-  info: (message) => console.log(message),
-  warn: (message) => console.warn(message),
-  error: (message) => console.error(message),
+  debug: (message) => console.log(`[DeviReg pairing] ${message}`),
+  info: (message) => console.log(`[DeviReg pairing] ${message}`),
+  warn: (message) => console.warn(`[DeviReg pairing] ${message}`),
+  error: (message) => console.error(`[DeviReg pairing] ${message}`),
 };
 
 class DeviRegUiServer extends HomebridgePluginUiServer {

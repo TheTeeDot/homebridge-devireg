@@ -12,7 +12,7 @@ import net from 'node:net';
 
 import { box, boxAfter, boxBefore, boxKeyPair, boxOpen, boxOpenAfter } from '../src/sdg/crypto.js';
 import * as proto from '../src/sdg/proto.js';
-import { FrameReader, PACKET_MAGIC } from '../src/sdg/tunnel.js';
+import { FrameReader, PACKET_MAGIC, Tunnel } from '../src/sdg/tunnel.js';
 import type { Server } from '../src/sdg/grid.js';
 
 type KeyPair = { publicKey: Buffer; secretKey: Buffer };
@@ -221,6 +221,40 @@ export class FakePhone extends FakeThermostat {
   }
 }
 
+/**
+ * The iOS DEVIsmart app: it hangs up when we call it, and instead calls us
+ * back right after pairing (through the grid, which routes the call only if
+ * we registered the phone as a pairing) and sends the house on that tunnel.
+ */
+export class FakeIosPhone extends FakePhone {
+  /** REDY payload we got when calling back; the real app needs one byte. */
+  readyPayload: Buffer | null = null;
+  callbackRequests: Buffer[] = [];
+
+  constructor(readonly iosHouse: object) {
+    super(null);
+  }
+
+  /** Runs on the relay port for the call back: we are the caller here. */
+  async handleCallback(socket: net.Socket): Promise<void> {
+    const tunnel = new Tunnel(socket, this.keypair.publicKey, this.keypair.secretKey, false, 'client');
+    const frame = await tunnel.readRawFrame();
+    assert(frame[0] === 0, 'expected FORWARD_REMOTE');
+    tunnel.writeRawFrame(Buffer.concat([Buffer.from([2]), proto.encode([[1, proto.LENGTH, 'Mdg-NaCl/binary']])]));
+    await tunnel.handshake();
+    this.readyPayload = tunnel.readyPayload;
+    const request = await tunnel.recv();
+    this.callbackRequests.push(request);
+    const body = Buffer.from(JSON.stringify(this.iosHouse));
+    const head = Buffer.alloc(8);
+    head.writeUInt32LE(body.length, 4);
+    tunnel.send(Buffer.concat([head, body.subarray(0, 10)]));
+    tunnel.send(body.subarray(10));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    socket.end();
+  }
+}
+
 /** A grid server that forwards CALL_REMOTE to one fake peer. */
 export class FakeGrid {
   readonly keypair = boxKeyPair();
@@ -233,7 +267,11 @@ export class FakeGrid {
   private readonly sockets = new Set<net.Socket>();
   private grid!: net.Server;
   private relay!: net.Server;
+  private callbackRelay: net.Server | null = null;
   relayPort = 0;
+  /** Peer lists we registered with message 22. */
+  readonly pairings: Buffer[][] = [];
+
 
   constructor(readonly peer: FakeThermostat) {}
 
@@ -253,6 +291,10 @@ export class FakeGrid {
     this.grid = await this.listen((socket) => this.handle(socket));
     this.relay = await this.listen((socket) => this.peer.handle(socket));
     this.relayPort = (this.relay.address() as net.AddressInfo).port;
+    if (this.peer instanceof FakeIosPhone) {
+      const phone = this.peer;
+      this.callbackRelay = await this.listen((socket) => phone.handleCallback(socket));
+    }
     return [['127.0.0.1', (this.grid.address() as net.AddressInfo).port]];
   }
 
@@ -260,7 +302,8 @@ export class FakeGrid {
     for (const socket of this.sockets) {
       socket.destroy();
     }
-    await Promise.all([this.grid, this.relay].map((s) => new Promise((resolve) => s.close(resolve))));
+    const servers = [this.grid, this.relay, this.callbackRelay].filter((s): s is net.Server => s !== null);
+    await Promise.all(servers.map((s) => new Promise((resolve) => s.close(resolve))));
   }
 
   /** Drop every connection, like a network outage. */
@@ -285,6 +328,28 @@ export class FakeGrid {
         tunnel.send(Buffer.concat([Buffer.from([5]), proto.encode([[1, proto.VARINT, fields.get(1) as number]])]));
       } else if (msgType === 13) {
         this.callReplies.push(fields);
+      } else if (msgType === 22) {
+        // Pairings: field 2 repeats, which our decoder collapses, so read them raw
+        const peers = readRepeated(data.subarray(1), 2);
+        this.pairings.push(peers);
+        tunnel.send(Buffer.concat([Buffer.from([21]), proto.encode([[1, proto.VARINT, fields.get(1) as number]])]));
+        if (this.callbackRelay && peers.some((p) => p.toString('hex') === this.peer.peerId)) {
+          const server = proto.encode([
+            [1, proto.LENGTH, '127.0.0.1'],
+            [2, proto.VARINT, (this.callbackRelay.address() as net.AddressInfo).port],
+          ]);
+          const peer = proto.encode([
+            [3, proto.LENGTH, this.peer.peerId],
+            [4, proto.LENGTH, server],
+            [5, proto.LENGTH, 'callback'],
+          ]);
+          const call = proto.encode([
+            [1, proto.VARINT, 42],
+            [2, proto.LENGTH, peer],
+            [3, proto.LENGTH, 'dominion-configuration-1.0'],
+          ]);
+          tunnel.send(Buffer.concat([Buffer.from([12]), call]));
+        }
       } else if (msgType === 10) {
         this.calls.push(fields);
         const requestId = fields.get(1) as number;
@@ -323,6 +388,40 @@ export class FakeGrid {
       }
     }
   }
+}
+
+/** All values of a repeated length-delimited field. */
+function readRepeated(data: Buffer, field: number): Buffer[] {
+  const out: Buffer[] = [];
+  let pos = 0;
+  const varint = () => {
+    let result = 0;
+    let scale = 1;
+    for (;;) {
+      const byte = data[pos++];
+      result += (byte & 0x7f) * scale;
+      if (!(byte & 0x80)) {
+        return result;
+      }
+      scale *= 128;
+    }
+  };
+  while (pos < data.length) {
+    const key = varint();
+    const wire = key & 7;
+    if (wire === 0) {
+      varint();
+    } else if (wire === 2) {
+      const length = varint();
+      if (key >> 3 === field) {
+        out.push(data.subarray(pos, pos + length));
+      }
+      pos += length;
+    } else {
+      throw new Error(`wire type ${wire}`);
+    }
+  }
+  return out;
 }
 
 /** An incoming dominion packet (no read/write prefix byte). */

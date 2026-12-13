@@ -116,6 +116,9 @@ export interface TunnelOptions {
   timeout?: number;
 }
 
+/** Which end of the CurveCP-style handshake we are: the caller (client) or the callee (server). */
+export type Role = 'client' | 'server';
+
 function connect(host: string, port: number, timeout: number): Promise<net.Socket> {
   return new Promise((resolve, reject) => {
     const socket = net.connect({ host, port });
@@ -135,21 +138,65 @@ function connect(host: string, port: number, timeout: number): Promise<net.Socke
   });
 }
 
-/** One encrypted connection, either to the grid or to a peer via a relay. */
+/**
+ * One encrypted connection: to the grid, to a peer we call through a relay,
+ * or from a peer that called us (the server role).
+ */
 export class Tunnel {
   private nonce = 0n;
   private key: Buffer | null = null;
   private readonly reader: FrameReader;
+  /** The other side's long-term public key (its peer ID). */
   remoteKey: Buffer = Buffer.alloc(32);
   sessionKey: Buffer = Buffer.alloc(32);
 
-  private constructor(
+  constructor(
     private readonly socket: net.Socket,
     private readonly publicKey: Buffer,
     private readonly secretKey: Buffer,
     private readonly grid: boolean,
+    private readonly role: Role = 'client',
   ) {
     this.reader = new FrameReader(socket);
+  }
+
+  private get sendPrefix(): string {
+    return this.role === 'client' ? 'CurveCP-client-M' : 'CurveCP-server-M';
+  }
+
+  private get recvPrefix(): string {
+    return this.role === 'client' ? 'CurveCP-server-M' : 'CurveCP-client-M';
+  }
+
+  /**
+   * Answer a call another peer made to us: join the relay's tunnel and run
+   * the server side of the handshake. Needed for the iOS DEVIsmart app,
+   * which calls back to send the house after pairing.
+   */
+  static async accept(
+    host: string,
+    port: number,
+    publicKey: Buffer,
+    secretKey: Buffer,
+    tunnelId: Buffer,
+    timeout = DEFAULT_TIMEOUT,
+  ): Promise<Tunnel> {
+    const socket = await connect(host, port, timeout);
+    const tunnel = new Tunnel(socket, publicKey, secretKey, false, 'server');
+    try {
+      await withTimeout(
+        (async () => {
+          await tunnel.forward(tunnelId);
+          await tunnel.serverHandshake();
+        })(),
+        timeout,
+        `Answering the call through ${host}:${port} timed out`,
+      );
+    } catch (err) {
+      tunnel.close();
+      throw err;
+    }
+    return tunnel;
   }
 
   /** Connect, optionally request forwarding, and run the handshake. */
@@ -256,7 +303,21 @@ export class Tunnel {
     }
   }
 
-  private async handshake(): Promise<void> {
+  /** Payload of the REDY packet, as the peer sent it (tests check it). */
+  readyPayload: Buffer = Buffer.alloc(0);
+
+  /** Read one unencrypted frame; for tests that play the relay. */
+  readRawFrame(): Promise<Buffer> {
+    return this.reader.read();
+  }
+
+  /** Write one unencrypted frame; for tests that play the relay. */
+  writeRawFrame(content: Buffer): void {
+    this.writeFrame(content);
+  }
+
+  /** Run the client side of the handshake on a connected socket; exposed for tests. */
+  async handshake(): Promise<void> {
     this.writePacket(CMD_TELL, Buffer.alloc(0));
 
     const welc = await this.expect(CMD_WELC);
@@ -296,7 +357,74 @@ export class Tunnel {
 
     const redy = await this.expect(CMD_REDY);
     // The payload carries the peer's license certificate, which we ignore.
-    this.decrypt(redy, 'CurveCP-server-R');
+    this.readyPayload = this.decrypt(redy, 'CurveCP-server-R');
+  }
+
+  /** The callee's side of the handshake: answer TELL, HELO and VOCH. */
+  private async serverHandshake(): Promise<void> {
+    let [command, payload] = await this.readPacket();
+    if (command === CMD_TELL) {
+      this.writePacket(CMD_WELC, this.publicKey);
+      [command, payload] = await this.readPacket();
+    }
+
+    // HELO: the caller's short-term key, a nonce and a box of zeros
+    if (command !== CMD_HELO || payload.length < 32 + 8 + 80) {
+      throw new ProtocolError(`Expected HELO, got ${JSON.stringify(command)}`);
+    }
+    const callerShortKey = Buffer.from(payload.subarray(0, 32));
+    const hello = boxOpen(
+      payload.subarray(40, 120),
+      Buffer.concat([Buffer.from('CurveCP-client-H'), payload.subarray(32, 40)]),
+      callerShortKey,
+      this.secretKey,
+    );
+    if (!hello) {
+      throw new ProtocolError('Cannot decrypt HELO');
+    }
+
+    // COOK: our short-term key and a cookie
+    const short = boxKeyPair();
+    const cookie = randomBytes(96);
+    const cookNonce = randomBytes(16);
+    const cook = box(
+      Buffer.concat([short.publicKey, cookie]),
+      Buffer.concat([Buffer.from('CurveCPK'), cookNonce]),
+      callerShortKey,
+      this.secretKey,
+    );
+    this.writePacket(CMD_COOK, Buffer.concat([cookNonce, cook]));
+
+    // VOCH: the cookie, then the caller's long-term key vouching for its short-term key
+    const voch = await this.expect(CMD_VOCH);
+    if (voch.length < 96 + 8 + 16 + 32 + 16 + 48 || !voch.subarray(0, 96).equals(cookie)) {
+      throw new ProtocolError('Bad VOCH');
+    }
+    this.key = boxBefore(callerShortKey, short.secretKey);
+    this.sessionKey = this.key;
+    const outer = boxOpenAfter(
+      voch.subarray(104),
+      Buffer.concat([Buffer.from('CurveCP-client-I'), voch.subarray(96, 104)]),
+      this.key,
+    );
+    if (!outer || outer.length < 96) {
+      throw new ProtocolError('Cannot decrypt VOCH');
+    }
+    const callerKey = Buffer.from(outer.subarray(0, 32));
+    const vouched = boxOpen(
+      outer.subarray(48, 96),
+      Buffer.concat([Buffer.from('CurveCPV'), outer.subarray(32, 48)]),
+      callerKey,
+      this.secretKey,
+    );
+    if (!vouched || !vouched.equals(callerShortKey)) {
+      throw new ProtocolError('VOCH does not vouch for the HELO key');
+    }
+    this.remoteKey = callerKey;
+
+    // REDY must carry one zero byte: the iOS app drops the call when it is empty
+    const nonce = this.nextNonce('CurveCP-server-R');
+    this.writePacket(CMD_REDY, Buffer.concat([nonce.subarray(16), boxAfter(Buffer.from([0]), nonce, this.key)]));
   }
 
   private decrypt(payload: Buffer, prefix: string): Buffer {
@@ -321,7 +449,7 @@ export class Tunnel {
     if (this.closed) {
       throw new ConnectionClosed('Tunnel is closed');
     }
-    const nonce = this.nextNonce('CurveCP-client-M');
+    const nonce = this.nextNonce(this.sendPrefix);
     const size = Buffer.alloc(2);
     size.writeUInt16BE(data.length);
     const sealed = boxAfter(Buffer.concat([size, data]), nonce, this.key);
@@ -333,7 +461,7 @@ export class Tunnel {
     for (;;) {
       const [command, payload] = await this.readPacket();
       if (command === CMD_MESG) {
-        const plain = this.decrypt(payload, 'CurveCP-server-M');
+        const plain = this.decrypt(payload, this.recvPrefix);
         const size = plain.readUInt16BE(0);
         return plain.subarray(2, 2 + size);
       }

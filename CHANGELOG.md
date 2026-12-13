@@ -8,3 +8,5 @@ First version, ported from [devireg-ha](https://github.com/infestdead/devireg-ha
 - Thermostats published over Matter (Homebridge 2.3+ with Matter on) or HomeKit.
 - Floor and room temperature sensors, open window sensor, vacation and frost protection switches.
 - Pairing with the DEVIsmart app from the plugin's settings page, or `devireg-pair` in a terminal; import of `devi_config.json`.
+- Pairing with the iOS DEVIsmart app: it sends the house by calling the plugin back, which devireg-ha does not answer ("couldn't send configuration"). Found by [ha-danfoss](https://github.com/soundvibe/ha-danfoss) PR #45.
+- The settings page saves the plugin's block on first open, so a child bridge can be set up before pairing.

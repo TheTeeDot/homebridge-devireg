@@ -18,6 +18,9 @@ const MSG_PONG = 5;
 const MSG_CALL_REMOTE = 10;
 const MSG_REMOTE_REPLY = 11;
 const MSG_INCOMING_CALL = 12;
+const MSG_INCOMING_CALL_REPLY = 13;
+const MSG_PAIRINGS_REPLY = 21;
+const MSG_PAIRINGS = 22;
 const MSG_PAIR_REMOTE = 32;
 const MSG_PAIR_REMOTE_REPLY = 33;
 const MSG_PAIRING_CHALLENGE = 3;
@@ -41,7 +44,11 @@ export const timing = {
     configTimeout: 60_000,
     /** Order in which grid servers are tried. */
     shuffle,
+    /** How long to wait for the iOS app to call back after pairing. */
+    callbackTimeout: 30_000,
 };
+/** At most this many calls wait for an answer; pairing expects one. */
+const MAX_PENDING_CALLS = 4;
 /** Look up the grid servers (IPv4). */
 export async function resolveServers(log = silentLog) {
     let addresses;
@@ -112,6 +119,10 @@ export class Grid {
     /** Why each attempt of the last fetchHouseConfig failed. */
     configErrors = [];
     configRequestSent = false;
+    acceptingCalls = false;
+    pendingCalls = [];
+    callWaiter = null;
+    pairingsSequence = 0;
     constructor(privateKey, options = {}) {
         this.options = options;
         this.sk = privateKey;
@@ -254,22 +265,40 @@ export class Grid {
             }
         }
         else if (msgType === MSG_INCOMING_CALL) {
-            // Someone (normally the phone during pairing) calls us. OpenSDG
-            // refuses such calls, but opensdg_java, which pairs fine with the iOS
-            // app, ignores them without a reply. Do the same, and note the call
-            // so a failed pairing can report it.
-            let peerId = '';
-            let protocol = '';
+            // Someone calls us. Right after pairing, the iOS DEVIsmart app calls
+            // to send the house; the grid routes that call only because we
+            // registered the phone as a pairing (see registerPairings).
+            let call = null;
             try {
                 const fields = proto.decode(body);
-                peerId = proto.bytesField(proto.decode(proto.bytesField(fields, 2)), 3).toString();
-                protocol = proto.bytesField(fields, 3).toString();
+                const peer = proto.decode(proto.bytesField(fields, 2));
+                const server = proto.decode(proto.bytesField(peer, 4));
+                call = {
+                    id: proto.numberField(fields, 1) ?? 0,
+                    peerId: proto.bytesField(peer, 3).toString(),
+                    host: proto.bytesField(server, 1).toString(),
+                    port: proto.numberField(server, 2) ?? 0,
+                    tunnelId: proto.bytesField(peer, 5),
+                    protocol: proto.bytesField(fields, 3).toString(),
+                };
             }
             catch {
-                // Keep what we have
+                this.log.debug(`Undecodable incoming call: ${body.toString('hex')}`);
+                return;
             }
-            this.incomingCalls.push([peerId, protocol]);
-            this.log.info(`Incoming call from ${peerId.slice(0, 8)}… with protocol ${protocol}, ignored`);
+            this.incomingCalls.push([call.peerId, call.protocol]);
+            if (this.acceptingCalls && this.pendingCalls.length < MAX_PENDING_CALLS) {
+                this.log.debug(`Incoming call from ${call.peerId.slice(0, 8)}… with protocol ${call.protocol}`);
+                this.pendingCalls.push(call);
+                this.callWaiter?.();
+            }
+            else {
+                // Not expecting calls: leave it unanswered, as opensdg_java does
+                this.log.info(`Incoming call from ${call.peerId.slice(0, 8)}… with protocol ${call.protocol}, ignored`);
+            }
+        }
+        else if (msgType === MSG_PAIRINGS_REPLY) {
+            this.log.debug('The grid confirmed the list of pairings');
         }
         else {
             this.log.debug(`Unhandled grid message ${msgType}: ${body.toString('hex')}`);
@@ -295,6 +324,62 @@ export class Grid {
         const peer = proto.decode(proto.bytesField(reply, 3));
         const server = proto.decode(proto.bytesField(peer, 4));
         return [proto.bytesField(server, 1).toString(), proto.numberField(server, 2) ?? 0, proto.bytesField(peer, 5)];
+    }
+    /**
+     * Tell the grid which peers may call us (message 22). The grid forwards an
+     * incoming call only from a peer on this list.
+     */
+    registerPairings(peerIds) {
+        const fields = [[1, proto.VARINT, this.pairingsSequence++]];
+        for (const peerId of peerIds) {
+            fields.push([2, proto.LENGTH, peerId]);
+        }
+        this.sendMessage(MSG_PAIRINGS, proto.encode(fields));
+        this.log.debug(`Registered ${peerIds.length} pairing(s) with the grid`);
+    }
+    replyToCall(call, accept) {
+        try {
+            this.sendMessage(MSG_INCOMING_CALL_REPLY, proto.encode([
+                [1, proto.VARINT, call.id],
+                [2, proto.VARINT, accept ? 1 : 0],
+            ]));
+        }
+        catch (err) {
+            this.log.debug(`Could not answer incoming call ${call.id}: ${err.message}`);
+        }
+    }
+    /** Queue calls from now on, for fetchHouseConfig to answer. */
+    startAcceptingCalls() {
+        this.acceptingCalls = true;
+    }
+    /** Refuse queued and future calls, so callers get an answer instead of a timeout. */
+    stopAcceptingCalls() {
+        this.acceptingCalls = false;
+        for (const call of this.pendingCalls.splice(0)) {
+            this.replyToCall(call, false);
+        }
+    }
+    /** Wait for the next queued call; null when the time is up or cancelled. */
+    async nextCall(deadline, cancel) {
+        while (!cancel.cancelled) {
+            const call = this.pendingCalls.shift();
+            if (call) {
+                return call;
+            }
+            const left = deadline - Date.now();
+            if (left <= 0 || !this.connected) {
+                return null;
+            }
+            await new Promise((resolve) => {
+                const timer = setTimeout(resolve, Math.min(left, 1_000));
+                this.callWaiter = () => {
+                    clearTimeout(timer);
+                    resolve();
+                };
+            });
+            this.callWaiter = null;
+        }
+        return null;
     }
     /**
      * Open a tunnel to a peer (thermostat or phone).
@@ -328,8 +413,13 @@ export class Grid {
         // challenge-response below.
         const [host, port, tunnelId] = await this.request(MSG_PAIR_REMOTE, [[2, proto.LENGTH, digits.slice(0, -3)]], DEFAULT_TIMEOUT);
         this.log.debug(`Relay for pairing is ${host}:${port}`);
+        // The iOS app calls back within milliseconds of the pairing result, so be
+        // ready before pairing completes
+        this.startAcceptingCalls();
         const tunnel = await Tunnel.open(host, port, this.pk, this.sk, { grid: false, tunnelId });
         try {
+            // The grid routes the phone's call to us only once it is on our list
+            this.registerPairings([tunnel.remoteKey]);
             return await withTimeout((async () => {
                 let expected = null;
                 for (;;) {
@@ -356,26 +446,95 @@ export class Grid {
         }
     }
     /**
-     * Ask the paired phone to share its house configuration.
+     * Receive the house configuration from the paired phone.
      *
-     * Retried when the relay refuses the call or the app hangs up, all within
-     * the overall timeout. The last such error is raised if every attempt fails.
+     * The Android app waits for us to call it, while the iOS app calls us right
+     * after pairing. Both are tried at once and the first to deliver the house
+     * wins. If both fail, the error of our own call is raised.
      */
     async fetchHouseConfig(phoneId, userName, timeout = timing.configTimeout) {
+        this.startAcceptingCalls();
+        const cancel = { cancelled: false, tunnels: new Set() };
+        const outgoing = this.fetchByCalling(phoneId, userName, timeout, cancel);
+        const incoming = this.fetchFromCallback(phoneId, userName, Math.min(timeout, timing.callbackTimeout), cancel);
+        try {
+            return await new Promise((resolve, reject) => {
+                let failures = 0;
+                let outgoingError;
+                const fail = (err, mine) => {
+                    if (mine) {
+                        outgoingError = err;
+                    }
+                    else {
+                        this.log.debug(`No house from a call by the app: ${err.message}`);
+                    }
+                    if (++failures === 2) {
+                        reject(outgoingError);
+                    }
+                };
+                outgoing.then(resolve, (err) => fail(err, true));
+                incoming.then(resolve, (err) => fail(err, false));
+            });
+        }
+        finally {
+            cancel.cancelled = true;
+            cancel.tunnels.forEach((tunnel) => tunnel.close());
+            this.callWaiter?.();
+            this.stopAcceptingCalls();
+        }
+    }
+    /** iOS: answer the phone's call and ask it for the house on that tunnel. */
+    async fetchFromCallback(phoneId, userName, timeout, cancel) {
+        const deadline = Date.now() + timeout;
+        for (;;) {
+            const call = await this.nextCall(deadline, cancel);
+            if (!call) {
+                throw new TimeoutError(cancel.cancelled ? 'Cancelled' : 'The app did not call back');
+            }
+            const fromPhone = call.protocol === PROTOCOL_CONFIGURATION && call.peerId.toLowerCase() === phoneId.toString('hex');
+            this.replyToCall(call, fromPhone);
+            if (!fromPhone) {
+                this.log.warn(`Refused an unexpected call from ${call.peerId.slice(0, 8)}… (protocol ${call.protocol})`);
+                continue;
+            }
+            this.log.debug(`The app called back through ${call.host}:${call.port}`);
+            const tunnel = await Tunnel.accept(call.host, call.port, this.pk, this.sk, call.tunnelId, Math.max(1_000, deadline - Date.now()));
+            cancel.tunnels.add(tunnel);
+            if (cancel.cancelled) {
+                tunnel.close();
+                throw new TimeoutError('Cancelled');
+            }
+            if (!tunnel.remoteKey.equals(phoneId)) {
+                this.log.debug(`The call came from key ${tunnel.remoteKey.toString('hex').slice(0, 8)}…, not the paired key`);
+            }
+            try {
+                return await withTimeout(this.requestHouse(tunnel, userName), Math.max(1_000, deadline - Date.now()), 'The app did not send the house');
+            }
+            finally {
+                tunnel.close();
+            }
+        }
+    }
+    /**
+     * Android: call the phone and ask it for the house. Retried when the relay
+     * refuses the call or the app hangs up, all within the overall timeout. The
+     * last such error is raised if every attempt fails.
+     */
+    async fetchByCalling(phoneId, userName, timeout, cancel) {
         const attempts = timing.configRetryDelays.length + 1;
         const deadline = Date.now() + timeout;
         let lastErr = null;
         this.configErrors = [];
         for (let attempt = 1; attempt <= attempts; attempt++) {
             const remaining = deadline - Date.now();
-            if (remaining <= 0) {
+            if (remaining <= 0 || cancel.cancelled) {
                 break;
             }
             this.log.debug(`Fetching house configuration, attempt ${attempt} of ${attempts}`);
             this.configRequestSent = false;
             let tunnelRef = {};
             try {
-                return await withTimeout(this.fetchHouseConfigOnce(phoneId, userName, tunnelRef), remaining);
+                return await withTimeout(this.fetchHouseConfigOnce(phoneId, userName, tunnelRef, cancel), remaining);
             }
             catch (err) {
                 tunnelRef.tunnel?.close();
@@ -411,13 +570,26 @@ export class Grid {
         throw lastErr ?? new TimeoutError('Timed out fetching the house configuration');
     }
     /** One attempt at fetching the house configuration. */
-    async fetchHouseConfigOnce(phoneId, userName, ref) {
+    async fetchHouseConfigOnce(phoneId, userName, ref, cancel) {
         // The phone does not present the key it paired with on this tunnel, so
         // it cannot be checked like a thermostat. The pairing itself was
         // verified with the OTP.
         const tunnel = await this.connectToPeer(phoneId, PROTOCOL_CONFIGURATION, DEFAULT_TIMEOUT, false);
         ref.tunnel = tunnel;
+        cancel.tunnels.add(tunnel);
         try {
+            if (cancel.cancelled) {
+                throw new TimeoutError('Cancelled');
+            }
+            return await this.requestHouse(tunnel, userName, true);
+        }
+        finally {
+            tunnel.close();
+        }
+    }
+    /** Send the house request on a tunnel to the phone and read the answer. */
+    async requestHouse(tunnel, userName, trackRequest = false) {
+        {
             const request = {
                 phoneName: userName,
                 phonePublicKey: this.pk.toString('hex'),
@@ -426,7 +598,9 @@ export class Grid {
             const payload = Buffer.from(JSON.stringify(request));
             this.log.debug(`Requesting house configuration (${payload.length} bytes)`);
             tunnel.send(payload);
-            this.configRequestSent = true;
+            if (trackRequest) {
+                this.configRequestSent = true;
+            }
             let data = Buffer.alloc(0);
             try {
                 data = await tunnel.recv();
@@ -452,9 +626,6 @@ export class Grid {
                 }
                 throw err;
             }
-        }
-        finally {
-            tunnel.close();
         }
     }
 }
