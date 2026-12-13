@@ -45,6 +45,12 @@
         ],
         "description": "What Off in Apple Home switches the thermostat to. A paused thermostat shows as Off either way; pause still heats if the floor nears freezing."
       },
+      "energy": {
+        "title": "Energy (Matter)",
+        "type": "boolean",
+        "default": true,
+        "description": "Report estimated power and energy use for Apple Home's Energy view: heater power while heating, and on-time × heater power, like the DEVIsmart app."
+      },
       "floorSensor": {
         "title": "Floor temperature sensor",
         "type": "boolean",
@@ -88,6 +94,13 @@
           "type": "object",
           "properties": {
             "name": { "title": "Name", "type": "string" },
+            "heaterPower": {
+              "title": "Heater power (W)",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000,
+              "description": "Optional. Used for energy instead of the installer setting; needed when the thermostat drives an external relay."
+            },
             "peerId": {
               "title": "Peer ID",
               "type": "string",
@@ -106,7 +119,7 @@
       "type": "fieldset",
       "title": "Extras",
       "expandable": true,
-      "items": ["floorSensor", "roomSensor", "windowSensor", "vacationSwitch", "frostProtectionSwitch", "heatMode", "offMode"]
+      "items": ["floorSensor", "roomSensor", "windowSensor", "vacationSwitch", "frostProtectionSwitch", "heatMode", "offMode", "energy"]
     },
     {
       "type": "fieldset",
@@ -123,7 +136,7 @@
             {
               "type": "flex",
               "flex-flow": "row wrap",
-              "items": ["rooms[].name", "rooms[].peerId"]
+              "items": ["rooms[].name", "rooms[].heaterPower", "rooms[].peerId"]
             }
           ]
         }

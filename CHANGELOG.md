@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Estimated power and energy over Matter, for Apple Home's Energy view: heater power while heating, and lifetime on-time × heater power (like the DEVIsmart app). Optional per-thermostat heater power for external relays. Option `energy` to turn it off.
+
 ## 0.1.0 (unreleased)
 
 First version, ported from [devireg-ha](https://github.com/infestdead/devireg-ha) 0.1.8.

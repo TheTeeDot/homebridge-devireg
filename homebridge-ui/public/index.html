@@ -72,15 +72,18 @@
     }
 
     async function save(result) {
-      // Keep names the user changed for thermostats that are still there
-      const oldNames = new Map((config.rooms ?? []).map((r) => [String(r.peerId).toLowerCase(), r.name]));
+      // Keep names and heater power the user set for thermostats that are still there
+      const oldRooms = new Map((config.rooms ?? []).map((r) => [String(r.peerId).toLowerCase(), r]));
       config = {
         ...config,
         platform: 'DeviReg',
         name: config.name || 'DEVIreg Smart',
         privateKey: result.privateKey,
         houseName: result.houseName,
-        rooms: result.rooms.map((r) => ({ peerId: r.peerId, name: oldNames.get(r.peerId) || r.name })),
+        rooms: result.rooms.map((r) => {
+          const old = oldRooms.get(r.peerId);
+          return { ...old, peerId: r.peerId, name: old?.name || r.name };
+        }),
       };
       await homebridge.updatePluginConfig([config]);
       await homebridge.savePluginConfig();

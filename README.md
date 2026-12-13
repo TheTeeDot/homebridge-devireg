@@ -85,13 +85,15 @@ Serial number, firmware and hardware revision come from the thermostat.
 | `publishAs` | `auto` | `auto`, `matter` or `hap` |
 | `heatMode` | `schedule` | Matter: what Heat switches to from Off (`schedule` or `manual`) |
 | `offMode` | `off` | What Off switches to: `off`, or `pause` (frost protection, which still heats if the floor nears freezing) |
+| `energy` | `true` | Matter: estimated power and energy for Apple Home's Energy view |
 | `floorSensor` | `true` | Floor temperature sensor, with a fault when the sensor is disconnected, shorted or overheated |
 | `roomSensor` | `false` | Room (air) temperature sensor |
 | `windowSensor` | `false` | Contact sensor, open while the thermostat detects an open window |
 | `vacationSwitch` | `false` | Switch for vacation mode |
 | `frostProtectionSwitch` | `false` | Switch for pause (frost protection) mode |
 
-`privateKey`, `houseName` and `rooms` (`peerId` and `name` for each thermostat)
+`privateKey`, `houseName` and `rooms` (`peerId` and `name` for each thermostat,
+plus an optional `heaterPower` in W)
 are filled in by pairing. You can rename thermostats there.
 
 ## What the plugin changes on the thermostat
@@ -116,10 +118,22 @@ is read only.
 The thermostat has no power meter. It reports how long the heater has been on
 (last 7 days, last 30 days and in total) and the heater power set during
 installation. The DEVIsmart app shows on-time × heater power as energy, and so
-can this plugin. Apple Home's Energy view (iOS 27) only takes energy from
-Matter accessories, so this is planned as an option for the Matter side.
-Thermostats wired to an external relay report no heater power, so they get no
-energy figures.
+does this plugin, over Matter (Apple Home's Energy view only takes Matter
+data; Homebridge 2.2 or later):
+
+- **Power**: the heater power while the heater is on, otherwise 0 W.
+- **Energy**: the thermostat's lifetime on-time × heater power, as a running
+  total. The plugin asks for the on-time once a minute and sends a new total
+  at most once a minute.
+
+Both are declared to controllers as estimates, not measurements, and are only
+as right as the heater power the installer entered. A thermostat wired to an
+external relay reports no heater power: set **Heater power (W)** for it under
+Thermostats to get figures, or to correct the installer's value. Turn
+`energy` off to leave power and energy out.
+
+Reportedly, Apple Home counts a bridged accessory's energy in the home's
+total, but lists it per accessory only from iOS 27.3.
 
 ## Development
 
