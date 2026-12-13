@@ -299,6 +299,28 @@ describe('MatterThermostat', () => {
     expect(device.reachable).toBe(false);
   });
 
+  it('never lets a rejected update escape', async () => {
+    const { device, mock } = await setup();
+    mock.updateAccessoryState.mockRejectedValue(new Error('Matter is not running'));
+    mock.updatePlatformAccessories.mockImplementation(() => {
+      throw new Error('gone');
+    });
+    const unhandled = vi.fn();
+    process.on('unhandledRejection', unhandled);
+    try {
+      feed(
+        device,
+        packet(Code.SCHEDULER_CONTROL_INFO, Buffer.from([ControlState.AT_HOME])),
+        packet(Code.GLOBAL_SERIALNUMBER, uint32(42)),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    } finally {
+      process.off('unhandledRejection', unhandled);
+    }
+    expect(mock.updateAccessoryState).toHaveBeenCalled();
+    expect(unhandled).not.toHaveBeenCalled();
+  });
+
   it('debounces setpoint changes', async () => {
     vi.useFakeTimers();
     const { device, accessory } = await setup();

@@ -123,7 +123,10 @@ export class DeviRegPlatform {
                 }
             }
         }
-        const staleHap = [...this.cached.values()].filter((accessory) => !wantedHap.has(accessory.UUID));
+        // Until it is paired (or while the key is invalid) keep what is cached,
+        // so a config mistake does not drop the thermostats from Home and their
+        // rooms, scenes and automations with them
+        const staleHap = house ? [...this.cached.values()].filter((accessory) => !wantedHap.has(accessory.UUID)) : [];
         if (staleHap.length) {
             staleHap.forEach((accessory) => {
                 this.log.info(`Removing HomeKit accessory ${accessory.displayName}`);
@@ -152,7 +155,9 @@ export class DeviRegPlatform {
                 }
             }
         }
-        const staleMatter = [...this.cachedMatter.values()].filter((accessory) => !wantedMatter.has(accessory.UUID));
+        const staleMatter = house
+            ? [...this.cachedMatter.values()].filter((accessory) => !wantedMatter.has(accessory.UUID))
+            : [];
         if (staleMatter.length && this.api.matter) {
             staleMatter.forEach((accessory) => {
                 this.log.info(`Removing Matter accessory ${accessory.displayName}`);

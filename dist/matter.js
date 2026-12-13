@@ -216,6 +216,28 @@ export class MatterThermostat {
             parts: parts.length ? parts : undefined,
         };
     }
+    /**
+     * Push state to the bridge. Homebridge rejects an update while Matter is
+     * not running or the accessory is gone; that must not become an unhandled
+     * rejection, which would stop the bridge.
+     */
+    update(uuid, cluster, attributes, partId) {
+        this.safely(`update ${cluster}`, () => partId === undefined
+            ? this.matter.updateAccessoryState(uuid, cluster, attributes)
+            : this.matter.updateAccessoryState(uuid, cluster, attributes, partId));
+    }
+    updateAccessories(accessories) {
+        this.safely('update the accessory', () => this.matter.updatePlatformAccessories(accessories));
+    }
+    safely(what, call) {
+        const report = (err) => this.log.debug(`${this.device.name}: could not ${what}: ${err.message}`);
+        try {
+            call()?.catch(report);
+        }
+        catch (err) {
+            report(err);
+        }
+    }
     /** Register (or re-register) with the bridge, then push the current state. */
     async register() {
         await this.matter.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, this.buildAll());
@@ -252,7 +274,7 @@ export class MatterThermostat {
             return;
         }
         this.lastEnergy = { value: energy, at: Date.now() };
-        void this.matter.updateAccessoryState(this.uuid, 'electricalEnergyMeasurement', {
+        this.update(this.uuid, 'electricalEnergyMeasurement', {
             cumulativeEnergyImported: { energy, endTimestamp: Math.floor(Date.now() / 1_000) },
         });
     }
@@ -374,18 +396,18 @@ export class MatterThermostat {
         this.lastState = snapshot;
         const changed = (a, b) => JSON.stringify(a) !== JSON.stringify(b);
         if (!previous || changed(previous[0], thermostat)) {
-            void this.matter.updateAccessoryState(this.uuid, 'thermostat', thermostat);
+            this.update(this.uuid, 'thermostat', thermostat);
         }
         if (this.energyEnabled && (!previous || previous[2] !== power)) {
-            void this.matter.updateAccessoryState(this.uuid, 'electricalPowerMeasurement', { activePower: power });
+            this.update(this.uuid, 'electricalPowerMeasurement', { activePower: power });
         }
         for (const [id, [cluster, attributes]] of Object.entries(parts)) {
             if (enabled[id] && (!previous || changed(previous[1][id], parts[id]))) {
                 if (this.grouped) {
-                    void this.matter.updateAccessoryState(this.uuid, cluster, attributes, id);
+                    this.update(this.uuid, cluster, attributes, id);
                 }
                 else {
-                    void this.matter.updateAccessoryState(this.extraUuid(id), cluster, attributes);
+                    this.update(this.extraUuid(id), cluster, attributes);
                 }
             }
         }
@@ -400,18 +422,18 @@ export class MatterThermostat {
         this.shownReachable = reachable;
         const uuids = this.uuids;
         for (const uuid of uuids) {
-            void this.matter.updateAccessoryState(uuid, 'bridgedDeviceBasicInformation', { reachable });
+            this.update(uuid, 'bridgedDeviceBasicInformation', { reachable });
         }
         if (reachable) {
             this.lastState = '';
             return;
         }
-        void this.matter.updateAccessoryState(this.uuid, 'thermostat', {
+        this.update(this.uuid, 'thermostat', {
             localTemperature: null,
             thermostatRunningState: { heat: false },
         });
         if (this.energyEnabled) {
-            void this.matter.updateAccessoryState(this.uuid, 'electricalPowerMeasurement', { activePower: null });
+            this.update(this.uuid, 'electricalPowerMeasurement', { activePower: null });
         }
         for (const part of this.extras()) {
             if (part.deviceType !== this.matter.deviceTypes.TemperatureSensor) {
@@ -419,10 +441,10 @@ export class MatterThermostat {
             }
             const attributes = { measuredValue: null };
             if (this.grouped) {
-                void this.matter.updateAccessoryState(this.uuid, 'temperatureMeasurement', attributes, part.id);
+                this.update(this.uuid, 'temperatureMeasurement', attributes, part.id);
             }
             else {
-                void this.matter.updateAccessoryState(this.extraUuid(part.id), 'temperatureMeasurement', attributes);
+                this.update(this.extraUuid(part.id), 'temperatureMeasurement', attributes);
             }
         }
         // Send everything again once it is back
@@ -436,7 +458,7 @@ export class MatterThermostat {
             return;
         }
         this.info = { serialNumber, firmware };
-        void this.matter.updatePlatformAccessories([
+        this.updateAccessories([
             {
                 ...this.build(),
                 serialNumber: this.serialNumber,

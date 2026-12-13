@@ -1,0 +1,56 @@
+name: Release
+
+# Push a tag like v1.2.3 (see RELEASING.md). This checks and builds the
+# package, publishes it to npm with provenance, and creates the GitHub
+# release with that version's notes from CHANGELOG.md.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write # create the GitHub release
+  id-token: write # npm trusted publishing and provenance
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          cache: npm
+      # Trusted publishing needs npm 11.5.1 or later
+      - run: npm install -g npm@latest
+      - name: Check the tag matches package.json
+        run: |
+          version=$(node -p "require('./package.json').version")
+          test "v$version" = "$GITHUB_REF_NAME" || { echo "Tag $GITHUB_REF_NAME does not match package.json $version"; exit 1; }
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Release notes
+        run: node scripts/release-notes.mjs "$VERSION" > "$RUNNER_TEMP/notes.md"
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - name: Check dist/ is up to date
+        run: test -z "$(git status --porcelain -- dist)" || (git status --short -- dist; echo "Run npm run build and commit dist/"; exit 1)
+      - name: Publish to npm
+        run: |
+          case "$VERSION" in
+            *-*) npm publish --provenance --access public --tag beta ;;
+            *) npm publish --provenance --access public ;;
+          esac
+        env:
+          # Not needed once trusted publishing is set up on npmjs.com
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - name: Create the GitHub release
+        run: |
+          case "$VERSION" in
+            *-*) prerelease=--prerelease ;;
+            *) prerelease= ;;
+          esac
+          gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag $prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}

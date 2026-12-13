@@ -165,6 +165,11 @@ To try the plugin in a real Homebridge without thermostats, compile and run
 `test/runFakeGrid.ts`, then start Homebridge with
 `DEVIREG_GRID_SERVERS=127.0.0.1:<port>` and the printed key and peer ID.
 
+`dist/` is committed so the plugin installs straight from GitHub; run
+`npm run build` and commit it with your change (CI checks it). Changes go in
+`CHANGELOG.md` under Unreleased; [RELEASING.md](RELEASING.md) covers versions
+and publishing.
+
 ## License
 
 GNU General Public License v3.0 (see `LICENSE`).
