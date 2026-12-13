@@ -69,10 +69,12 @@ In both, the current temperature is the sensor the thermostat regulates on
 (floor or room, from its installer setup). While the schedule runs, changing
 the target temperature holds it until the next schedule period, like the
 DEVIsmart app's "at home" override, instead of editing the weekly setpoints.
-While the thermostat is off, a new target temperature sets the manual setpoint,
-used when it is switched on in manual mode. Vacation, pause and the "at home"
-override show as Heat (Matter) or Auto (HomeKit); turning Off and back on
-cancels them.
+Pause (frost protection), which the DEVIsmart app offers instead of an off
+button, shows as Off, like off itself; Heat (or Auto) ends it. While the
+thermostat is off or paused, a new target temperature sets the manual
+setpoint, used when it is switched on in manual mode. Vacation and the "at
+home" override show as Heat (Matter) or Auto (HomeKit); turning Off and back
+on cancels them.
 
 Serial number, firmware and hardware revision come from the thermostat.
 
@@ -82,6 +84,7 @@ Serial number, firmware and hardware revision come from the thermostat.
 | --- | --- | --- |
 | `publishAs` | `auto` | `auto`, `matter` or `hap` |
 | `heatMode` | `schedule` | Matter: what Heat switches to from Off (`schedule` or `manual`) |
+| `offMode` | `off` | What Off switches to: `off`, or `pause` (frost protection, which still heats if the floor nears freezing) |
 | `floorSensor` | `true` | Floor temperature sensor, with a fault when the sensor is disconnected, shorted or overheated |
 | `roomSensor` | `false` | Room (air) temperature sensor |
 | `windowSensor` | `false` | Contact sensor, open while the thermostat detects an open window |
