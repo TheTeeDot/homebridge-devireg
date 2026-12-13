@@ -91,6 +91,23 @@ Serial number, firmware and hardware revision come from the thermostat.
 `privateKey`, `houseName` and `rooms` (`peerId` and `name` for each thermostat)
 are filled in by pairing. You can rename thermostats there.
 
+## What the plugin changes on the thermostat
+
+The thermostat stores its settings in fixed-size slots and does not check
+what it is sent, so a malformed write can corrupt its configuration or crash
+it. The plugin only ever writes the values the DEVIsmart app writes, each at
+its exact size, and refuses anything else before it leaves Homebridge:
+
+- the control mode (schedule, manual, off, frost protection, vacation,
+  temporary override);
+- the setpoint of the current mode, from 5 to 35 °C (while the schedule runs,
+  the temporary override setpoint, so the schedule itself is not changed);
+- clearing the vacation period, when vacation mode is turned on or off.
+
+It never writes installer settings (heater power, sensor type, floor
+temperature limits), the schedule, or the thermostat's name. Everything else
+is read only.
+
 ## Energy
 
 The thermostat has no power meter. It reports how long the heater has been on

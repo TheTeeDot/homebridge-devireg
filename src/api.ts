@@ -535,18 +535,6 @@ export class Thermostat extends EventEmitter<{ update: [] }> {
     }
   }
 
-  setValue(code: Code, value: number | boolean): void {
-    const kind = dominion.CODE_INFO.get(code)?.[1];
-    if (kind === 'decimal') {
-      this.send(dominion.writeDecimal(code, Number(value)));
-    } else if (kind === 'bool') {
-      this.send(dominion.writeBool(code, Boolean(value)));
-    } else {
-      this.send(dominion.writeByte(code, Number(value)));
-    }
-    this.assume(code, kind === 'bool' ? Boolean(value) : Number(value));
-  }
-
   /**
    * Change the setpoint used by the current mode.
    *
@@ -561,7 +549,7 @@ export class Thermostat extends EventEmitter<{ update: [] }> {
       this.send(
         Buffer.concat([
           dominion.writeDecimal(Code.SCHEDULER_SETPOINT_TEMPORARY, temperature),
-          dominion.writeByte(Code.SCHEDULER_CONTROL_MODE, ControlMode.TEMPORARY_HOME_ON),
+          dominion.writeControlMode(ControlMode.TEMPORARY_HOME_ON),
         ]),
       );
       this.values.set(Code.SCHEDULER_SETPOINT_TEMPORARY, temperature);
@@ -587,31 +575,31 @@ export class Thermostat extends EventEmitter<{ update: [] }> {
     if (state === ControlState.VACATION) {
       out.push(dominion.writeAwayCleared(), dominion.writeBool(Code.SCHEDULER_AWAY_ISPLANNED, false));
     } else if (state === ControlState.PAUSE) {
-      out.push(dominion.writeByte(Code.SCHEDULER_CONTROL_MODE, ControlMode.FROST_PROTECTION_OFF));
+      out.push(dominion.writeControlMode(ControlMode.FROST_PROTECTION_OFF));
     } else if (state === ControlState.OFF) {
-      out.push(dominion.writeByte(Code.SCHEDULER_CONTROL_MODE, ControlMode.OFF_STATE_OFF));
+      out.push(dominion.writeControlMode(ControlMode.OFF_STATE_OFF));
     } else if (state === ControlState.AT_HOME_OVERRIDE) {
-      out.push(dominion.writeByte(Code.SCHEDULER_CONTROL_MODE, ControlMode.TEMPORARY_HOME_OFF));
+      out.push(dominion.writeControlMode(ControlMode.TEMPORARY_HOME_OFF));
     }
 
     switch (mode) {
       case 'manual':
-        out.push(dominion.writeByte(Code.SCHEDULER_CONTROL_MODE, ControlMode.WEEKLY_SCHEDULE_OFF));
+        out.push(dominion.writeControlMode(ControlMode.WEEKLY_SCHEDULE_OFF));
         break;
       case 'schedule':
-        out.push(dominion.writeByte(Code.SCHEDULER_CONTROL_MODE, ControlMode.WEEKLY_SCHEDULE_ON));
+        out.push(dominion.writeControlMode(ControlMode.WEEKLY_SCHEDULE_ON));
         break;
       case 'override':
-        out.push(dominion.writeByte(Code.SCHEDULER_CONTROL_MODE, ControlMode.TEMPORARY_HOME_ON));
+        out.push(dominion.writeControlMode(ControlMode.TEMPORARY_HOME_ON));
         break;
       case 'vacation':
         out.push(dominion.writeAwayCleared(), dominion.writeBool(Code.SCHEDULER_AWAY_ISPLANNED, true));
         break;
       case 'pause':
-        out.push(dominion.writeByte(Code.SCHEDULER_CONTROL_MODE, ControlMode.FROST_PROTECTION_ON));
+        out.push(dominion.writeControlMode(ControlMode.FROST_PROTECTION_ON));
         break;
       case 'off':
-        out.push(dominion.writeByte(Code.SCHEDULER_CONTROL_MODE, ControlMode.OFF_STATE_ON));
+        out.push(dominion.writeControlMode(ControlMode.OFF_STATE_ON));
         break;
       default:
         throw new DeviRegError(`Unknown mode ${String(mode)}`);

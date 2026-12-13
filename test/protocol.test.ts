@@ -82,6 +82,19 @@ describe('crypto and encoding', () => {
     );
   });
 
+  it('writes only the settings the app changes, at their exact sizes', () => {
+    expect(dominion.writeDecimal(Code.SCHEDULER_SETPOINT_MANUAL, 21.5).toString('hex')).toBe('00079472026608');
+    expect(dominion.writeControlMode(ControlMode.OFF_STATE_ON).toString('hex')).toBe('000791720102');
+    expect(dominion.writeAwayCleared().length).toBe(1 + 4 + 14);
+    // Installer settings and other codes are never written
+    expect(() => dominion.write(Code.SCHEDULER_SETPOINT_MAX_FLOOR, Buffer.alloc(2))).toThrow(/Refusing/);
+    expect(() => dominion.write(Code.SCHEDULER_SETPOINT_MANUAL, Buffer.alloc(3))).toThrow(/3 bytes instead of 2/);
+    for (const bad of [Number.NaN, Infinity, 4.5, 35.5]) {
+      expect(() => dominion.writeDecimal(Code.SCHEDULER_SETPOINT_MANUAL, bad)).toThrow(/Refusing/);
+    }
+    expect(() => dominion.writeControlMode(9 as ControlMode)).toThrow(/unknown control mode/);
+  });
+
   it('decodes the installer setup', () => {
     const wizard = dominion.decodeValue('wizard', Buffer.from([5, 1, 1, 0, 2, 40]));
     expect(wizard).toEqual({ sensorType: 1, regulationType: 1, flooringType: 0, roomType: 2, outputPower: 1000 });
@@ -174,7 +187,7 @@ describe('against a fake grid', () => {
       expect(thermostat.received[0]).toEqual(
         Buffer.concat([
           dominion.writeDecimal(Code.SCHEDULER_SETPOINT_TEMPORARY, 24),
-          dominion.writeByte(Code.SCHEDULER_CONTROL_MODE, ControlMode.TEMPORARY_HOME_ON),
+          dominion.writeControlMode(ControlMode.TEMPORARY_HOME_ON),
         ]),
       );
       // Shown straight away, before the thermostat confirms
@@ -185,8 +198,8 @@ describe('against a fake grid', () => {
       await thermostat.waitForMessages(2);
       expect(thermostat.received[1]).toEqual(
         Buffer.concat([
-          dominion.writeByte(Code.SCHEDULER_CONTROL_MODE, ControlMode.TEMPORARY_HOME_OFF),
-          dominion.writeByte(Code.SCHEDULER_CONTROL_MODE, ControlMode.OFF_STATE_ON),
+          dominion.writeControlMode(ControlMode.TEMPORARY_HOME_OFF),
+          dominion.writeControlMode(ControlMode.OFF_STATE_ON),
         ]),
       );
       expect(t.currentPower).toBe(0);

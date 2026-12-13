@@ -207,11 +207,46 @@ function header(code, payload) {
 export function readRequest(code) {
     return Buffer.concat([Buffer.from([1]), header(code, Buffer.alloc(0))]);
 }
-/** Set a value on the thermostat. */
+/**
+ * The only values this plugin ever writes, with their exact payload sizes.
+ *
+ * The thermostat keeps its settings in fixed-size slots and does not check
+ * what it is sent: a payload of the wrong size, or a write to a setting the
+ * firmware does not expect to change, can corrupt its configuration or
+ * crash it (see the warnings in OpenSDG/DEVIComm and the openHAB binding).
+ * So every write goes through this list, and each is one the DEVIsmart app
+ * and the openHAB binding make. Installer settings (heater power, sensor
+ * type, floor limits) are never written.
+ */
+export const WRITABLE = new Map([
+    [Code.SCHEDULER_CONTROL_MODE, 1],
+    [Code.SCHEDULER_SETPOINT_COMFORT, 2],
+    [Code.SCHEDULER_SETPOINT_ECONOMY, 2],
+    [Code.SCHEDULER_SETPOINT_MANUAL, 2],
+    [Code.SCHEDULER_SETPOINT_AWAY, 2],
+    [Code.SCHEDULER_SETPOINT_FROST_PROTECTION, 2],
+    [Code.SCHEDULER_SETPOINT_TEMPORARY, 2],
+    [Code.SCHEDULER_AWAY_ISPLANNED, 1],
+    [Code.SCHEDULER_AWAY, 14],
+]);
+/** Setpoints the DEVIsmart app allows, in °C. */
+export const SETPOINT_MIN = 5;
+export const SETPOINT_MAX = 35;
+/** Set a value on the thermostat; refuses anything outside WRITABLE. */
 export function write(code, payload) {
+    const size = WRITABLE.get(code);
+    if (size === undefined) {
+        throw new Error(`Refusing to write ${Code[code] ?? code}: not a setting this plugin changes`);
+    }
+    if (payload.length !== size) {
+        throw new Error(`Refusing to write ${Code[code]}: ${payload.length} bytes instead of ${size}`);
+    }
     return Buffer.concat([Buffer.from([0]), header(code, payload)]);
 }
 export function writeDecimal(code, value) {
+    if (!Number.isFinite(value) || value < SETPOINT_MIN || value > SETPOINT_MAX) {
+        throw new Error(`Refusing to write ${Code[code]}: ${value} °C is outside ${SETPOINT_MIN} to ${SETPOINT_MAX} °C`);
+    }
     const payload = Buffer.alloc(2);
     payload.writeInt16LE(Math.round(value * 100));
     return write(code, payload);
@@ -219,8 +254,12 @@ export function writeDecimal(code, value) {
 export function writeBool(code, value) {
     return write(code, Buffer.from([value ? 1 : 0]));
 }
-export function writeByte(code, value) {
-    return write(code, Buffer.from([value & 0xff]));
+/** Write a SCHEDULER_CONTROL_MODE command; only known commands pass. */
+export function writeControlMode(mode) {
+    if (!Object.values(ControlMode).includes(mode)) {
+        throw new Error(`Refusing to write unknown control mode ${String(mode)}`);
+    }
+    return write(Code.SCHEDULER_CONTROL_MODE, Buffer.from([mode]));
 }
 /** Clear the vacation period (two 'invalid date' entries). */
 export function writeAwayCleared() {
