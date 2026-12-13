@@ -32,8 +32,8 @@ function fakeMatter() {
   return { matter: matter as unknown as NonNullable<API['matter']>, mock: matter, registered };
 }
 
-async function setup(config: Partial<DeviRegConfig> = {}) {
-  const house = new DeviRegHouse('cd'.repeat(32), [{ peerId: PEER, name: 'Bathroom' }]);
+async function setup(config: Partial<DeviRegConfig> = {}, heaterPower?: number) {
+  const house = new DeviRegHouse('cd'.repeat(32), [{ peerId: PEER, name: 'Bathroom', heaterPower }]);
   const device = house.thermostats.get(PEER)!;
   device.connected = true;
   const { matter, mock, registered } = fakeMatter();
@@ -53,7 +53,7 @@ afterEach(() => {
 
 describe('MatterThermostat', () => {
   it('registers a heating-only thermostat with its parts', async () => {
-    const { accessory } = await setup({ roomSensor: true, windowSensor: true, vacationSwitch: true });
+    const { accessory } = await setup({ roomSensor: true, windowSensor: true, vacationSwitch: true, groupExtras: true });
     expect(accessory.deviceType).toBe('Thermostat');
     expect(accessory.manufacturer).toBe('Danfoss');
     expect(accessory.clusters?.thermostat).toMatchObject({
@@ -65,8 +65,35 @@ describe('MatterThermostat', () => {
     expect(accessory.parts?.map((p) => p.id)).toEqual(['floor', 'room', 'window', 'vacation']);
   });
 
+  it('publishes the extras as separate accessories by default', async () => {
+    const house = new DeviRegHouse('cd'.repeat(32), [{ peerId: PEER, name: 'Bathroom' }]);
+    const device = house.thermostats.get(PEER)!;
+    device.connected = true;
+    const { matter, mock, registered } = fakeMatter();
+    const log = { info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn() };
+    const handler = new MatterThermostat(matter, { platform: 'DeviReg', frostProtectionSwitch: true }, device, log);
+    await handler.register();
+    expect(registered.map((a) => [a.displayName, a.deviceType, a.parts])).toEqual([
+      ['Bathroom', 'Thermostat', undefined],
+      ['Bathroom Floor', 'TemperatureSensor', undefined],
+      ['Bathroom Frost protection', 'OnOffOutlet', undefined],
+    ]);
+    expect(handler.uuids).toEqual(registered.map((a) => a.UUID));
+    expect(new Set(handler.uuids).size).toBe(3);
+
+    feed(
+      device,
+      packet(Code.SCHEDULER_CONTROL_INFO, Buffer.from([ControlState.AT_HOME])),
+      packet(Code.HEATING_TEMPERATURE_FLOOR, int16(2340)),
+    );
+    expect(mock.updateAccessoryState).toHaveBeenCalledWith(registered[1].UUID, 'temperatureMeasurement', { measuredValue: 2340 });
+    const setMode = vi.spyOn(device, 'setMode').mockImplementation(() => undefined);
+    await registered[2].handlers!.onOff!.on!(undefined as never, {} as never);
+    expect(setMode).toHaveBeenLastCalledWith('pause');
+  });
+
   it('pushes thermostat state', async () => {
-    const { device, mock } = await setup();
+    const { device, mock } = await setup({ groupExtras: true });
     feed(
       device,
       packet(Code.SCHEDULER_CONTROL_INFO, Buffer.from([ControlState.AT_HOME])),
@@ -144,6 +171,73 @@ describe('MatterThermostat', () => {
     expect(setMode).toHaveBeenLastCalledWith('pause');
   });
 
+  it('reports estimated power and energy', async () => {
+    vi.useFakeTimers();
+    const { device, accessory, mock } = await setup();
+    // Nothing known yet: the clusters are there, with no reading
+    expect(accessory.clusters!.electricalPowerMeasurement).toMatchObject({ activePower: null });
+    expect(accessory.clusters!.electricalEnergyMeasurement).toMatchObject({ cumulativeEnergyImported: null });
+    expect((accessory.clusters!.electricalEnergyMeasurement as { accuracy: { measured: boolean } }).accuracy.measured).toBe(false);
+
+    const calls = (cluster: string) =>
+      (mock.updateAccessoryState.mock.calls as unknown[][]).filter((call) => call[1] === cluster).map((call) => call[2]);
+    // 1000 W heater (40 x 25 W), heating, 1 hour of on-time so far
+    feed(
+      device,
+      packet(Code.SCHEDULER_CONTROL_INFO, Buffer.from([ControlState.AT_HOME])),
+      packet(Code.SYSTEM_WIZARD_INFO, Buffer.from([5, 1, 1, 0, 0, 40])),
+      packet(Code.SYSTEM_HEATING_INFO, Buffer.from([1])),
+      packet(Code.SYSTEM_RUNTIME_INFO_RELAY_ON_TIME, uint32(3_600)),
+    );
+    expect(calls('electricalPowerMeasurement').at(-1)).toEqual({ activePower: 1_000_000 });
+    expect(calls('electricalEnergyMeasurement')).toEqual([
+      { cumulativeEnergyImported: expect.objectContaining({ energy: 1_000_000 }) },
+    ]);
+
+    // More on-time within a minute is held back, then sent
+    feed(device, packet(Code.SYSTEM_RUNTIME_INFO_RELAY_ON_TIME, uint32(3_636)));
+    expect(calls('electricalEnergyMeasurement')).toHaveLength(1);
+    vi.advanceTimersByTime(60_000);
+    expect(calls('electricalEnergyMeasurement').at(-1)).toEqual({
+      cumulativeEnergyImported: expect.objectContaining({ energy: 1_010_000 }),
+    });
+
+    // A lower total is never sent; heating off means no power draw
+    feed(device, packet(Code.SYSTEM_RUNTIME_INFO_RELAY_ON_TIME, uint32(10)), packet(Code.SYSTEM_HEATING_INFO, Buffer.from([0])));
+    vi.advanceTimersByTime(120_000);
+    expect(calls('electricalEnergyMeasurement')).toHaveLength(2);
+    expect(calls('electricalPowerMeasurement').at(-1)).toEqual({ activePower: 0 });
+  });
+
+  it('asks for the heater on-time once a minute', async () => {
+    const { device } = await setup();
+    const sent: Buffer[] = [];
+    const tunnel = { send: (data: Buffer) => sent.push(data) };
+    const internals = device as unknown as { lastPacket: number; lastOnTimePoll: number; watchdog(t: unknown): void };
+    internals.lastPacket = Date.now();
+    internals.lastOnTimePoll = Date.now() - 60_000;
+    internals.watchdog(tunnel);
+    internals.watchdog(tunnel);
+    expect(sent.map((b) => b.toString('hex'))).toEqual(['0105317200']);
+  });
+
+  it('uses the configured heater power for an external relay, and can leave energy out', async () => {
+    const { device, mock } = await setup({}, 2_000);
+    feed(
+      device,
+      packet(Code.SCHEDULER_CONTROL_INFO, Buffer.from([ControlState.AT_HOME])),
+      packet(Code.SYSTEM_WIZARD_INFO, Buffer.from([5, 1, 1, 0, 0, 255])),
+      packet(Code.SYSTEM_HEATING_INFO, Buffer.from([1])),
+    );
+    expect(mock.updateAccessoryState).toHaveBeenCalledWith(expect.any(String), 'electricalPowerMeasurement', { activePower: 2_000_000 });
+
+    const off = await setup({ energy: false });
+    expect(off.accessory.clusters!.electricalPowerMeasurement).toBeUndefined();
+    feed(off.device, packet(Code.SYSTEM_HEATING_INFO, Buffer.from([1])));
+    const clusters = (off.mock.updateAccessoryState.mock.calls as unknown[][]).map((call) => call[1]);
+    expect(clusters).not.toContain('electricalPowerMeasurement');
+  });
+
   it('debounces setpoint changes', async () => {
     vi.useFakeTimers();
     const { device, accessory } = await setup();
@@ -160,7 +254,7 @@ describe('MatterThermostat', () => {
   });
 
   it('reports a disconnected thermostat as busy', async () => {
-    const { device, accessory } = await setup({ frostProtectionSwitch: true });
+    const { device, accessory } = await setup({ frostProtectionSwitch: true, groupExtras: true });
     feed(device, packet(Code.SCHEDULER_CONTROL_INFO, Buffer.from([ControlState.AT_HOME])));
     device.connected = false;
     const frost = accessory.parts!.find((p) => p.id === 'frost')!;

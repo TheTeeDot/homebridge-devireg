@@ -30,6 +30,8 @@ const RECONNECT_DELAY = 10_000;
 const MAX_RECONNECT_DELAY = 300_000;
 const PING_AFTER = 15_000;
 const STALE_AFTER = 30_000;
+/** How often to ask for the heater's total on-time, used for energy. */
+const ON_TIME_POLL = 60_000;
 const WATCHDOG_INTERVAL = 5_000;
 
 export class DeviRegError extends Error {
@@ -97,6 +99,8 @@ export const STATE_SETPOINT: ReadonlyMap<ControlState, Code> = new Map([
 export interface Room {
   peerId: string;
   name: string;
+  /** Heater power in W, overriding the installer setting (needed for an external relay). */
+  heaterPower?: number;
 }
 
 /** Everything needed to talk to the house later. */
@@ -267,6 +271,8 @@ export class Thermostat extends EventEmitter<{ update: [] }> {
   readonly peerId: string;
   readonly name: string;
   readonly values = new Map<Code, Value>();
+  private readonly heaterPowerOverride: number | undefined;
+  private lastOnTimePoll = 0;
   connected = false;
   lastError: string | null = null;
   messagesReceived = 0;
@@ -285,6 +291,7 @@ export class Thermostat extends EventEmitter<{ update: [] }> {
     super();
     this.peerId = room.peerId;
     this.name = room.name;
+    this.heaterPowerOverride = room.heaterPower && room.heaterPower > 0 ? room.heaterPower : undefined;
   }
 
   // Values
@@ -315,7 +322,7 @@ export class Thermostat extends EventEmitter<{ update: [] }> {
 
   /** Heater power in W from the installer setup; null for an external relay. */
   get heaterPower(): number | null | undefined {
-    return this.wizard?.outputPower;
+    return this.heaterPowerOverride ?? this.wizard?.outputPower;
   }
 
   get floorTemperature(): number | null | undefined {
@@ -353,6 +360,19 @@ export class Thermostat extends EventEmitter<{ update: [] }> {
       return undefined;
     }
     return heating && this.mode !== 'off' ? power : 0;
+  }
+
+  /**
+   * Lifetime energy in mWh, estimated like the DEVIsmart app: the heater's
+   * total on-time times its rated power. The thermostat has no meter.
+   */
+  get energyMilliwattHours(): number | undefined {
+    const seconds = this.get<number>(Code.SYSTEM_RUNTIME_INFO_RELAY_ON_TIME);
+    const power = this.heaterPower;
+    if (seconds === undefined || seconds === null || !power) {
+      return undefined;
+    }
+    return Math.round((seconds * power * 1_000) / 3_600);
   }
 
   /** Energy estimated like the app does: heater on-time times heater power. */
@@ -463,6 +483,7 @@ export class Thermostat extends EventEmitter<{ update: [] }> {
     this.tunnel = tunnel;
     this.lastPacket = Date.now();
     this.connected = true;
+    this.lastOnTimePoll = Date.now();
     this.lastError = null;
     this.failures = 0;
     this.log.info(`Connected to thermostat ${this.name}`);
@@ -490,12 +511,21 @@ export class Thermostat extends EventEmitter<{ update: [] }> {
       // Closing the tunnel ends the receive loop, which reconnects
       this.log.warn(`Thermostat ${this.name} silent for ${Math.round(idle / 1000)}s, reconnecting`);
       tunnel.close();
+    } else if (Date.now() - this.lastOnTimePoll >= ON_TIME_POLL) {
+      // The on-time is only sent on connect, so ask for it now and then; this
+      // also keeps the tunnel busy
+      this.lastOnTimePoll = Date.now();
+      this.request(tunnel, Code.SYSTEM_RUNTIME_INFO_RELAY_ON_TIME);
     } else if (idle > PING_AFTER) {
-      try {
-        tunnel.send(dominion.readRequest(Code.HEATING_TEMPERATURE_FLOOR));
-      } catch {
-        // The receive loop notices a dead tunnel
-      }
+      this.request(tunnel, Code.HEATING_TEMPERATURE_FLOOR);
+    }
+  }
+
+  private request(tunnel: Tunnel, code: Code): void {
+    try {
+      tunnel.send(dominion.readRequest(code));
+    } catch {
+      // The receive loop notices a dead tunnel
     }
   }
 

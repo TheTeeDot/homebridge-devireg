@@ -5,9 +5,10 @@
  * The thermostat is a heating-only Matter Thermostat. Matter has no room for
  * the app's weekly schedule, so Heat means "on, in the mode set below", and a
  * setpoint change while the schedule runs holds that temperature until the
- * next schedule period, as the DEVIsmart app does. Optional extras are parts
- * of the same accessory: floor and room temperature sensors, a window
- * contact sensor, and vacation and frost protection switches.
+ * next schedule period, as the DEVIsmart app does. Optional extras (floor and
+ * room temperature sensors, a window contact sensor, vacation and frost
+ * protection switches) are accessories of their own, or parts of the
+ * thermostat with groupExtras.
  */
 import { DeviRegError, showsAsOff } from './api.js';
 import { Code } from './dominion.js';
@@ -19,6 +20,33 @@ export const SYSTEM_MODE_HEAT = 4;
 const HEATING_ONLY = 2;
 /** Wait for the controller's setpoint to settle before sending it. */
 const SETPOINT_DEBOUNCE = 750;
+/** Energy readings go to every controller at once, so send them at most this often. */
+const ENERGY_INTERVAL = 60_000;
+// MeasurementTypeEnum
+const MEASUREMENT_ACTIVE_POWER = 5;
+const MEASUREMENT_ELECTRICAL_ENERGY = 14;
+/** The installer sets heater power in 25 W steps. */
+const POWER_ACCURACY_MW = 25_000;
+/**
+ * Power and energy are estimates (heater rating times on-time, as in the
+ * DEVIsmart app), so they are declared as not measured.
+ */
+const POWER_ACCURACY = [
+    {
+        measurementType: MEASUREMENT_ACTIVE_POWER,
+        measured: false,
+        minMeasuredValue: 0,
+        maxMeasuredValue: 10_000_000,
+        accuracyRanges: [{ rangeMin: 0, rangeMax: 10_000_000, fixedMax: POWER_ACCURACY_MW }],
+    },
+];
+const ENERGY_ACCURACY = {
+    measurementType: MEASUREMENT_ELECTRICAL_ENERGY,
+    measured: false,
+    minMeasuredValue: 0,
+    maxMeasuredValue: 1_000_000_000_000_000,
+    accuracyRanges: [{ rangeMin: 0, rangeMax: 1_000_000_000_000_000, percentMax: 1_000 }],
+};
 const centi = (celsius) => Math.round(celsius * 100);
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 export const PART_FLOOR = 'floor';
@@ -37,6 +65,8 @@ export class MatterThermostat {
     offMode;
     pending = null;
     lastState = '';
+    lastEnergy = null;
+    energyTimer = null;
     registered = false;
     info;
     constructor(matter, config, device, log, cached) {
@@ -56,8 +86,47 @@ export class MatterThermostat {
     get serialNumber() {
         return this.device.serialNumber ?? this.info.serialNumber ?? this.device.peerId.slice(0, 16);
     }
-    /** The accessory to register; also used again on each start. */
-    build() {
+    /**
+     * True to publish the extras as parts of the thermostat. Apple Home then
+     * groups them into one tile, which can't be split and may show a sensor
+     * instead of the thermostat, so they are separate accessories by default.
+     */
+    get grouped() {
+        return this.config.groupExtras ?? false;
+    }
+    /** UUID of an extra published as its own accessory. */
+    static extraUuidFor(matter, peerId, partId) {
+        return matter.uuid.generate(`devireg-matter:${peerId}:${partId}`);
+    }
+    /** Every accessory this thermostat registers. */
+    get uuids() {
+        const extras = this.grouped ? [] : this.extras().map((part) => this.extraUuid(part.id));
+        return [this.uuid, ...extras];
+    }
+    extraUuid(partId) {
+        return MatterThermostat.extraUuidFor(this.matter, this.device.peerId, partId);
+    }
+    /** The accessories to register; also used again on each start. */
+    buildAll() {
+        if (this.grouped) {
+            return [this.build()];
+        }
+        const extras = this.extras().map((part) => ({
+            UUID: this.extraUuid(part.id),
+            displayName: part.displayName ?? part.id,
+            deviceType: part.deviceType,
+            manufacturer: 'Danfoss',
+            model: 'DEVIreg Smart',
+            serialNumber: `${this.serialNumber}-${part.id}`,
+            firmwareRevision: this.info.firmware,
+            context: { peerId: this.device.peerId, part: part.id },
+            clusters: part.clusters,
+            handlers: part.handlers,
+        }));
+        return [this.build(), ...extras];
+    }
+    /** The floor sensor, switches and so on that the settings turn on. */
+    extras() {
         const m = this.matter;
         const d = this.device;
         const parts = [];
@@ -106,6 +175,13 @@ export class MatterThermostat {
         if (this.config.frostProtectionSwitch ?? false) {
             parts.push(modeSwitch(PART_FROST, 'Frost protection', 'pause'));
         }
+        return parts;
+    }
+    /** The thermostat accessory, with the extras as parts when grouped. */
+    build() {
+        const m = this.matter;
+        const d = this.device;
+        const parts = this.grouped ? this.extras() : [];
         return {
             UUID: this.uuid,
             displayName: d.name,
@@ -116,6 +192,10 @@ export class MatterThermostat {
             firmwareRevision: this.info.firmware,
             context: { peerId: d.peerId, ...this.info },
             clusters: {
+                ...(this.energyEnabled && {
+                    electricalPowerMeasurement: { powerMode: 2, activePower: this.activePower, accuracy: POWER_ACCURACY },
+                    electricalEnergyMeasurement: { cumulativeEnergyImported: this.energyReading, accuracy: ENERGY_ACCURACY },
+                }),
                 thermostat: {
                     ...this.thermostatState(),
                     controlSequenceOfOperation: HEATING_ONLY,
@@ -136,10 +216,42 @@ export class MatterThermostat {
     }
     /** Register (or re-register) with the bridge, then push the current state. */
     async register() {
-        await this.matter.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [this.build()]);
+        await this.matter.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, this.buildAll());
         this.registered = true;
         this.lastState = '';
         this.refresh();
+    }
+    get energyEnabled() {
+        return this.config.energy ?? true;
+    }
+    /** Estimated power draw in mW, or null before the thermostat has reported. */
+    get activePower() {
+        const power = this.device.connected ? this.device.currentPower : undefined;
+        return power === undefined ? null : power * 1_000;
+    }
+    get energyReading() {
+        const energy = this.device.energyMilliwattHours;
+        return energy === undefined ? null : { energy, endTimestamp: Math.floor(Date.now() / 1_000) };
+    }
+    /** Send the energy total when it grew, at most once a minute. */
+    refreshEnergy() {
+        const energy = this.device.energyMilliwattHours;
+        if (energy === undefined || (this.lastEnergy && energy <= this.lastEnergy.value)) {
+            // The total never goes down; ignore a lower value (say, a heater power change)
+            return;
+        }
+        const wait = this.lastEnergy ? this.lastEnergy.at + ENERGY_INTERVAL - Date.now() : 0;
+        if (wait > 0) {
+            this.energyTimer ??= setTimeout(() => {
+                this.energyTimer = null;
+                this.refreshEnergy();
+            }, wait).unref();
+            return;
+        }
+        this.lastEnergy = { value: energy, at: Date.now() };
+        void this.matter.updateAccessoryState(this.uuid, 'electricalEnergyMeasurement', {
+            cumulativeEnergyImported: { energy, endTimestamp: Math.floor(Date.now() / 1_000) },
+        });
     }
     get windowOpen() {
         return Boolean(this.device.get(Code.SYSTEM_INFO_WINDOW_OPEN_DETECTION));
@@ -226,7 +338,11 @@ export class MatterThermostat {
         if (!d.connected || d.mode === undefined) {
             return;
         }
+        if (this.energyEnabled) {
+            this.refreshEnergy();
+        }
         const thermostat = this.thermostatState();
+        const power = this.energyEnabled ? this.activePower : null;
         const parts = {
             [PART_FLOOR]: ['temperatureMeasurement', { measuredValue: d.floorTemperature == null ? null : centi(d.floorTemperature) }],
             [PART_ROOM]: ['temperatureMeasurement', { measuredValue: d.roomTemperature == null ? null : centi(d.roomTemperature) }],
@@ -242,19 +358,29 @@ export class MatterThermostat {
             [PART_FROST]: this.config.frostProtectionSwitch ?? false,
         };
         // Matter pushes every write to controllers; only send what changed
-        const snapshot = JSON.stringify([thermostat, parts]);
+        const snapshot = JSON.stringify([thermostat, parts, power]);
         if (snapshot === this.lastState) {
             return;
         }
-        const previous = this.lastState ? JSON.parse(this.lastState) : null;
+        const previous = this.lastState
+            ? JSON.parse(this.lastState)
+            : null;
         this.lastState = snapshot;
         const changed = (a, b) => JSON.stringify(a) !== JSON.stringify(b);
         if (!previous || changed(previous[0], thermostat)) {
             void this.matter.updateAccessoryState(this.uuid, 'thermostat', thermostat);
         }
+        if (this.energyEnabled && (!previous || previous[2] !== power)) {
+            void this.matter.updateAccessoryState(this.uuid, 'electricalPowerMeasurement', { activePower: power });
+        }
         for (const [id, [cluster, attributes]] of Object.entries(parts)) {
             if (enabled[id] && (!previous || changed(previous[1][id], parts[id]))) {
-                void this.matter.updateAccessoryState(this.uuid, cluster, attributes, id);
+                if (this.grouped) {
+                    void this.matter.updateAccessoryState(this.uuid, cluster, attributes, id);
+                }
+                else {
+                    void this.matter.updateAccessoryState(this.extraUuid(id), cluster, attributes);
+                }
             }
         }
     }
