@@ -21,3 +21,6 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+      # dist/ is committed so the plugin installs straight from GitHub
+      - name: Check dist/ is up to date
+        run: test -z "$(git status --porcelain -- dist)" || (git status --short -- dist; echo "Run npm run build and commit dist/"; exit 1)

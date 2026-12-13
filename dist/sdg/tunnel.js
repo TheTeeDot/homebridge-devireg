@@ -1,0 +1,297 @@
+/**
+ * SDG encrypted tunnel: framing plus the CurveCP-style handshake.
+ *
+ * Every frame on the wire is a 2-byte big-endian length followed by content.
+ * Encrypted packets start with a magic value and a 4-byte command; the
+ * unencrypted forwarding messages used to open a peer tunnel start with a
+ * one-byte message type followed by protobuf.
+ */
+import { randomBytes } from 'node:crypto';
+import net from 'node:net';
+import { box, boxAfter, boxBefore, boxKeyPair, boxOpen, boxOpenAfter } from './crypto.js';
+import { ConnectionClosed, PeerTimeout, ProtocolError, SDGError } from './errors.js';
+import * as proto from './proto.js';
+import { withTimeout } from './util.js';
+export const PACKET_MAGIC = Buffer.from([0xf0, 0x9f, 0x90, 0x9f]);
+const CMD_TELL = 'TELL';
+const CMD_WELC = 'WELC';
+const CMD_HELO = 'HELO';
+const CMD_COOK = 'COOK';
+const CMD_VOCH = 'VOCH';
+const CMD_REDY = 'REDY';
+const CMD_MESG = 'MESG';
+// Unencrypted forwarding messages
+const MSG_FORWARD_REMOTE = 0;
+const MSG_FORWARD_HOLD = 1;
+const MSG_FORWARD_REPLY = 2;
+const MSG_FORWARD_ERROR = 3;
+const FORWARD_REMOTE_MAGIC = 0xf09d8c95;
+export const FORWARD_REMOTE_SIGNATURE = 'Mdg-NaCl/binary';
+const FORWARD_PEER_TIMEOUT = 4;
+export const PROTOCOL_VERSION_MAJOR = 1;
+export const PROTOCOL_VERSION_MINOR = 0;
+// Empty license key appended to VOCH when talking to the grid itself,
+// replicating the original library: length-prefixed "certificate\0" + 128 zeros.
+const GRID_CERTIFICATE = Buffer.concat([
+    Buffer.from([1, 11]),
+    Buffer.from('certificate\0'),
+    Buffer.from([128]),
+    Buffer.alloc(128),
+]);
+export const DEFAULT_TIMEOUT = 15_000;
+/** Splits a TCP stream into length-prefixed frames. */
+export class FrameReader {
+    buffer = Buffer.alloc(0);
+    frames = [];
+    waiter = null;
+    error = null;
+    constructor(socket) {
+        socket.on('data', (chunk) => this.push(chunk));
+        socket.on('close', () => this.fail(new ConnectionClosed('Peer closed the connection')));
+        socket.on('error', (err) => this.fail(new ConnectionClosed(`Connection error: ${err.message}`)));
+    }
+    push(chunk) {
+        this.buffer = this.buffer.length ? Buffer.concat([this.buffer, chunk]) : chunk;
+        while (this.buffer.length >= 2) {
+            const size = this.buffer.readUInt16BE(0);
+            if (this.buffer.length < 2 + size) {
+                break;
+            }
+            const frame = Buffer.from(this.buffer.subarray(2, 2 + size));
+            this.buffer = this.buffer.subarray(2 + size);
+            if (this.waiter) {
+                const { resolve } = this.waiter;
+                this.waiter = null;
+                resolve(frame);
+            }
+            else {
+                this.frames.push(frame);
+            }
+        }
+    }
+    fail(err) {
+        if (this.error) {
+            return;
+        }
+        this.error = err;
+        if (this.waiter) {
+            const { reject } = this.waiter;
+            this.waiter = null;
+            reject(err);
+        }
+    }
+    read() {
+        const frame = this.frames.shift();
+        if (frame) {
+            return Promise.resolve(frame);
+        }
+        if (this.error) {
+            return Promise.reject(this.error);
+        }
+        if (this.waiter) {
+            return Promise.reject(new SDGError('Concurrent reads are not supported'));
+        }
+        return new Promise((resolve, reject) => {
+            this.waiter = { resolve, reject };
+        });
+    }
+}
+function connect(host, port, timeout) {
+    return new Promise((resolve, reject) => {
+        const socket = net.connect({ host, port });
+        const timer = setTimeout(() => {
+            socket.destroy();
+            reject(new SDGError(`Timed out connecting to ${host}:${port}`));
+        }, timeout);
+        socket.once('connect', () => {
+            clearTimeout(timer);
+            socket.setNoDelay(true);
+            resolve(socket);
+        });
+        socket.once('error', (err) => {
+            clearTimeout(timer);
+            reject(new SDGError(`Cannot connect to ${host}:${port}: ${err.message}`));
+        });
+    });
+}
+/** One encrypted connection, either to the grid or to a peer via a relay. */
+export class Tunnel {
+    socket;
+    publicKey;
+    secretKey;
+    grid;
+    nonce = 0n;
+    key = null;
+    reader;
+    remoteKey = Buffer.alloc(32);
+    sessionKey = Buffer.alloc(32);
+    constructor(socket, publicKey, secretKey, grid) {
+        this.socket = socket;
+        this.publicKey = publicKey;
+        this.secretKey = secretKey;
+        this.grid = grid;
+        this.reader = new FrameReader(socket);
+    }
+    /** Connect, optionally request forwarding, and run the handshake. */
+    static async open(host, port, publicKey, secretKey, { grid, tunnelId, timeout = DEFAULT_TIMEOUT }) {
+        const socket = await connect(host, port, timeout);
+        const tunnel = new Tunnel(socket, publicKey, secretKey, grid);
+        try {
+            await withTimeout((async () => {
+                if (tunnelId !== undefined) {
+                    await tunnel.forward(tunnelId);
+                }
+                await tunnel.handshake();
+            })(), timeout, `Handshake with ${host}:${port} timed out`);
+        }
+        catch (err) {
+            tunnel.close();
+            throw err;
+        }
+        return tunnel;
+    }
+    // Framing
+    writeFrame(content) {
+        const header = Buffer.alloc(2);
+        header.writeUInt16BE(content.length);
+        this.socket.write(Buffer.concat([header, content]));
+    }
+    writePacket(command, payload) {
+        this.writeFrame(Buffer.concat([PACKET_MAGIC, Buffer.from(command, 'ascii'), payload]));
+    }
+    async readPacket() {
+        const frame = await this.reader.read();
+        if (frame.length < 8 || !frame.subarray(0, 4).equals(PACKET_MAGIC)) {
+            throw new ProtocolError(`Invalid packet: ${frame.subarray(0, 16).toString('hex')}`);
+        }
+        return [frame.subarray(4, 8).toString('latin1'), frame.subarray(8)];
+    }
+    async expect(command) {
+        const [received, payload] = await this.readPacket();
+        if (received !== command) {
+            throw new ProtocolError(`Expected ${command}, got ${JSON.stringify(received)}`);
+        }
+        return payload;
+    }
+    nextNonce(prefix) {
+        const counter = Buffer.alloc(8);
+        counter.writeBigUInt64BE(this.nonce++);
+        return Buffer.concat([Buffer.from(prefix, 'ascii'), counter]);
+    }
+    // Connection setup
+    /** Ask the relay to connect us to the peer, sent before encryption starts. */
+    async forward(tunnelId) {
+        const request = proto.encode([
+            [1, proto.FIXED32, FORWARD_REMOTE_MAGIC],
+            [2, proto.VARINT, PROTOCOL_VERSION_MAJOR],
+            [3, proto.VARINT, PROTOCOL_VERSION_MINOR],
+            [4, proto.LENGTH, tunnelId],
+            [5, proto.LENGTH, FORWARD_REMOTE_SIGNATURE],
+        ]);
+        this.writeFrame(Buffer.concat([Buffer.from([MSG_FORWARD_REMOTE]), request]));
+        for (;;) {
+            const frame = await this.reader.read();
+            if (!frame.length) {
+                continue;
+            }
+            const msgType = frame[0];
+            const body = frame.subarray(1);
+            if (msgType === MSG_FORWARD_HOLD) {
+                // Sometimes sent before the reply; meaning unknown, ignored.
+                continue;
+            }
+            if (msgType === MSG_FORWARD_REPLY) {
+                const signature = proto.bytesField(proto.decode(body), 1).toString();
+                if (signature !== FORWARD_REMOTE_SIGNATURE) {
+                    throw new ProtocolError(`Wrong forwarding signature ${signature}`);
+                }
+                return;
+            }
+            if (msgType === MSG_FORWARD_ERROR) {
+                const code = proto.numberField(proto.decode(body), 1);
+                if (code === FORWARD_PEER_TIMEOUT) {
+                    throw new PeerTimeout('Peer did not answer (offline or too many connections)');
+                }
+                throw new SDGError(`Forwarding failed with code ${code}`);
+            }
+            throw new ProtocolError(`Unexpected forwarding message ${msgType}`);
+        }
+    }
+    async handshake() {
+        this.writePacket(CMD_TELL, Buffer.alloc(0));
+        const welc = await this.expect(CMD_WELC);
+        this.remoteKey = Buffer.from(welc.subarray(0, 32));
+        const temp = boxKeyPair();
+        let nonce = this.nextNonce('CurveCP-client-H');
+        const hello = box(Buffer.alloc(64), nonce, this.remoteKey, temp.secretKey);
+        this.writePacket(CMD_HELO, Buffer.concat([temp.publicKey, nonce.subarray(16), hello]));
+        const cook = await this.expect(CMD_COOK);
+        const plain = boxOpen(cook.subarray(16), Buffer.concat([Buffer.from('CurveCPK'), cook.subarray(0, 16)]), this.remoteKey, temp.secretKey);
+        if (!plain || plain.length < 128) {
+            throw new ProtocolError('Cannot decrypt COOK');
+        }
+        const serverShortKey = plain.subarray(0, 32);
+        const cookie = plain.subarray(32, 128);
+        this.key = boxBefore(serverShortKey, temp.secretKey);
+        this.sessionKey = this.key;
+        const vouchNonce = Buffer.concat([Buffer.from('CurveCPV'), randomBytes(16)]);
+        const inner = box(temp.publicKey, vouchNonce, this.remoteKey, this.secretKey);
+        const outer = Buffer.concat([
+            this.publicKey,
+            vouchNonce.subarray(8),
+            inner,
+            this.grid ? GRID_CERTIFICATE : Buffer.from([0]),
+        ]);
+        nonce = this.nextNonce('CurveCP-client-I');
+        const sealed = boxAfter(outer, nonce, this.key);
+        this.writePacket(CMD_VOCH, Buffer.concat([cookie, nonce.subarray(16), sealed]));
+        const redy = await this.expect(CMD_REDY);
+        // The payload carries the peer's license certificate, which we ignore.
+        this.decrypt(redy, 'CurveCP-server-R');
+    }
+    decrypt(payload, prefix) {
+        if (!this.key) {
+            throw new SDGError('Tunnel is not ready');
+        }
+        const nonce = Buffer.concat([Buffer.from(prefix, 'ascii'), payload.subarray(0, 8)]);
+        const plain = boxOpenAfter(payload.subarray(8), nonce, this.key);
+        if (!plain) {
+            throw new ProtocolError('Decryption failed');
+        }
+        return plain;
+    }
+    // Data
+    /** Send one encrypted message. */
+    send(data) {
+        if (!this.key) {
+            throw new SDGError('Tunnel is not ready');
+        }
+        if (this.closed) {
+            throw new ConnectionClosed('Tunnel is closed');
+        }
+        const nonce = this.nextNonce('CurveCP-client-M');
+        const size = Buffer.alloc(2);
+        size.writeUInt16BE(data.length);
+        const sealed = boxAfter(Buffer.concat([size, data]), nonce, this.key);
+        this.writePacket(CMD_MESG, Buffer.concat([nonce.subarray(16), sealed]));
+    }
+    /** Receive the next encrypted message. */
+    async recv() {
+        for (;;) {
+            const [command, payload] = await this.readPacket();
+            if (command === CMD_MESG) {
+                const plain = this.decrypt(payload, 'CurveCP-server-M');
+                const size = plain.readUInt16BE(0);
+                return plain.subarray(2, 2 + size);
+            }
+            // Anything else is not for us; ignore it
+        }
+    }
+    close() {
+        this.socket.destroy();
+    }
+    get closed() {
+        return this.socket.destroyed;
+    }
+}
+//# sourceMappingURL=tunnel.js.map
