@@ -54,6 +54,15 @@ export class KeyNotAccepted extends DeviRegError {}
 /** Modes as the DEVIsmart app presents them. */
 export type Mode = 'schedule' | 'manual' | 'override' | 'vacation' | 'pause' | 'off';
 
+/**
+ * Modes Apple Home shows as Off: off, and pause (frost protection), which the
+ * DEVIsmart app offers in place of an off button. Pause still heats if the
+ * floor nears freezing.
+ */
+export function showsAsOff(mode: Mode | undefined): boolean {
+  return mode === 'off' || mode === 'pause';
+}
+
 export const STATE_TO_MODE: ReadonlyMap<ControlState, Mode> = new Map([
   [ControlState.MANUAL, 'manual'],
   [ControlState.AT_HOME, 'schedule'],
@@ -538,8 +547,9 @@ export class Thermostat extends EventEmitter<{ update: [] }> {
   /**
    * Change the setpoint used by the current mode.
    *
-   * While off, this sets the manual setpoint, used once the thermostat is
-   * switched to manual (HomeKit scenes may set the temperature before the mode).
+   * While off or paused, this sets the manual setpoint, used once the
+   * thermostat is switched to manual (HomeKit scenes may set the temperature
+   * before the mode); the frost protection setpoint is left alone.
    */
   setTargetTemperature(temperature: number): void {
     const state = this.controlState;
@@ -556,7 +566,9 @@ export class Thermostat extends EventEmitter<{ update: [] }> {
       this.assume(Code.SCHEDULER_CONTROL_INFO, ControlState.AT_HOME_OVERRIDE);
       return;
     }
-    const code = (state !== undefined && STATE_SETPOINT.get(state)) || Code.SCHEDULER_SETPOINT_MANUAL;
+    const code =
+      (state !== undefined && state !== ControlState.PAUSE && STATE_SETPOINT.get(state)) ||
+      Code.SCHEDULER_SETPOINT_MANUAL;
     this.send(dominion.writeDecimal(code, temperature));
     this.assume(code, temperature);
   }

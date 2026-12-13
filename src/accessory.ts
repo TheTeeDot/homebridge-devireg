@@ -1,6 +1,6 @@
 import type { CharacteristicValue, PlatformAccessory, Service, WithUUID } from 'homebridge';
 
-import { DeviRegError, type Mode, type Thermostat } from './api.js';
+import { DeviRegError, type Mode, showsAsOff, type Thermostat } from './api.js';
 import { Alarm, Code } from './dominion.js';
 import type { DeviRegPlatform } from './platform.js';
 import { MAX_TEMP, MIN_TEMP, TEMP_STEP } from './settings.js';
@@ -134,7 +134,7 @@ export class ThermostatAccessory {
 
   private currentState(): number {
     this.ensureConnected();
-    return this.device.mode !== 'off' && this.device.heating ? HEAT : OFF;
+    return !showsAsOff(this.device.mode) && this.device.heating ? HEAT : OFF;
   }
 
   private targetState(): number {
@@ -145,11 +145,12 @@ export class ThermostatAccessory {
   private hkTargetState(): number {
     switch (this.device.mode) {
       case 'off':
+      case 'pause':
         return OFF;
       case 'manual':
         return HEAT;
       default:
-        // The schedule and its temporary overrides (vacation, pause, at home)
+        // The schedule and its temporary overrides (vacation, at home)
         return AUTO;
     }
   }
@@ -164,7 +165,7 @@ export class ThermostatAccessory {
       return this.pendingTarget.value;
     }
     const target =
-      this.device.mode === 'off'
+      showsAsOff(this.device.mode)
         ? this.device.get<number | null>(Code.SCHEDULER_SETPOINT_MANUAL)
         : this.device.targetTemperature;
     return clamp(target ?? 20, MIN_TEMP, MAX_TEMP);
@@ -214,10 +215,11 @@ export class ThermostatAccessory {
   private setTargetState(value: CharacteristicValue): void {
     const wanted = Number(value);
     if (wanted === this.hkTargetState()) {
-      // Already there; don't cancel a vacation or pause that HomeKit shows as Auto
+      // Already there; don't cancel a vacation that HomeKit shows as Auto, or a pause shown as Off
       return;
     }
-    const mode: Mode = wanted === OFF ? 'off' : wanted === HEAT ? 'manual' : 'schedule';
+    const offMode: Mode = this.platform.config.offMode === 'pause' ? 'pause' : 'off';
+    const mode: Mode = wanted === OFF ? offMode : wanted === HEAT ? 'manual' : 'schedule';
     this.platform.log.info(`${this.device.name}: mode ${mode}`);
     this.run(() => this.device.setMode(mode));
   }
@@ -230,7 +232,7 @@ export class ThermostatAccessory {
     }
     const timer = setTimeout(() => {
       this.pendingTarget = null;
-      if (this.device.targetTemperature === temperature && this.device.mode !== 'off') {
+      if (this.device.targetTemperature === temperature && !showsAsOff(this.device.mode)) {
         return;
       }
       try {
@@ -278,7 +280,7 @@ export class ThermostatAccessory {
         service.updateCharacteristic(characteristic as never, value as CharacteristicValue);
       }
     };
-    update(this.thermostat, C.CurrentHeatingCoolingState, d.mode !== 'off' && d.heating ? HEAT : OFF);
+    update(this.thermostat, C.CurrentHeatingCoolingState, !showsAsOff(d.mode) && d.heating ? HEAT : OFF);
     if (d.mode !== undefined) {
       update(this.thermostat, C.TargetHeatingCoolingState, this.hkTargetState());
       update(this.thermostat, C.TargetTemperature, this.hkTargetTemperature());

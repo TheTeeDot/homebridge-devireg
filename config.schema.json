@@ -35,6 +35,16 @@
         ],
         "description": "What Heat switches to after Off, since Matter thermostats have no schedule mode. HomeKit (HAP) has separate Heat (manual) and Auto (schedule) modes."
       },
+      "offMode": {
+        "title": "Turning off",
+        "type": "string",
+        "default": "off",
+        "oneOf": [
+          { "title": "Off", "enum": ["off"] },
+          { "title": "Pause (frost protection)", "enum": ["pause"] }
+        ],
+        "description": "What Off in Apple Home switches the thermostat to. A paused thermostat shows as Off either way; pause still heats if the floor nears freezing."
+      },
       "floorSensor": {
         "title": "Floor temperature sensor",
         "type": "boolean",
@@ -96,7 +106,7 @@
       "type": "fieldset",
       "title": "Extras",
       "expandable": true,
-      "items": ["floorSensor", "roomSensor", "windowSensor", "vacationSwitch", "frostProtectionSwitch", "heatMode"]
+      "items": ["floorSensor", "roomSensor", "windowSensor", "vacationSwitch", "frostProtectionSwitch", "heatMode", "offMode"]
     },
     {
       "type": "fieldset",

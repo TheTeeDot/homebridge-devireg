@@ -118,6 +118,32 @@ describe('MatterThermostat', () => {
     expect(setMode).toHaveBeenLastCalledWith('manual');
   });
 
+  it('shows pause as Off and can turn off to pause', async () => {
+    const { device, accessory, mock } = await setup({ offMode: 'pause' });
+    feed(
+      device,
+      packet(Code.SCHEDULER_CONTROL_INFO, Buffer.from([ControlState.PAUSE])),
+      packet(Code.SCHEDULER_SETPOINT_FROST_PROTECTION, int16(500)),
+      packet(Code.SCHEDULER_SETPOINT_MANUAL, int16(2200)),
+    );
+    // The slider keeps the manual setpoint, not the 5 °C frost setpoint
+    const thermostatUpdates = mock.updateAccessoryState.mock.calls.filter((call) => call[1] === 'thermostat');
+    expect(thermostatUpdates.at(-1)).toEqual([
+      expect.any(String),
+      'thermostat',
+      expect.objectContaining({ systemMode: SYSTEM_MODE_OFF, occupiedHeatingSetpoint: 2200 }),
+    ]);
+    const setMode = vi.spyOn(device, 'setMode').mockImplementation(() => undefined);
+    const thermostat = accessory.handlers!.thermostat!;
+    await thermostat.systemModeChange!({ systemMode: SYSTEM_MODE_OFF, oldSystemMode: SYSTEM_MODE_OFF }, {} as never);
+    expect(setMode).not.toHaveBeenCalled();
+    await thermostat.systemModeChange!({ systemMode: SYSTEM_MODE_HEAT, oldSystemMode: SYSTEM_MODE_OFF }, {} as never);
+    expect(setMode).toHaveBeenLastCalledWith('schedule');
+    feed(device, packet(Code.SCHEDULER_CONTROL_INFO, Buffer.from([ControlState.AT_HOME])));
+    await thermostat.systemModeChange!({ systemMode: SYSTEM_MODE_OFF, oldSystemMode: SYSTEM_MODE_HEAT }, {} as never);
+    expect(setMode).toHaveBeenLastCalledWith('pause');
+  });
+
   it('debounces setpoint changes', async () => {
     vi.useFakeTimers();
     const { device, accessory } = await setup();

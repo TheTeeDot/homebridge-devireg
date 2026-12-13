@@ -26,6 +26,8 @@ export interface DeviRegConfig extends PlatformConfig {
   publishAs?: PublishAs;
   /** Matter only: what Heat switches to from Off (default the weekly schedule). */
   heatMode?: 'schedule' | 'manual';
+  /** What Off in Apple Home switches to: off (default) or pause (frost protection). Both show as Off. */
+  offMode?: 'off' | 'pause';
   /** 64 hex characters: the key created when pairing with the DEVIsmart app. */
   privateKey?: string;
   houseName?: string;

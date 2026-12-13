@@ -9,7 +9,7 @@
  * of the same accessory: floor and room temperature sensors, a window
  * contact sensor, and vacation and frost protection switches.
  */
-import { DeviRegError } from './api.js';
+import { DeviRegError, showsAsOff } from './api.js';
 import { Code } from './dominion.js';
 import { MAX_TEMP, MIN_TEMP, PLATFORM_NAME, PLUGIN_NAME, TEMP_STEP } from './settings.js';
 // Thermostat.SystemMode
@@ -34,6 +34,7 @@ export class MatterThermostat {
     log;
     uuid;
     heatMode;
+    offMode;
     pending = null;
     lastState = '';
     registered = false;
@@ -45,6 +46,7 @@ export class MatterThermostat {
         this.log = log;
         this.uuid = MatterThermostat.uuidFor(matter, device.peerId);
         this.heatMode = config.heatMode === 'manual' ? 'manual' : 'schedule';
+        this.offMode = config.offMode === 'pause' ? 'pause' : 'off';
         this.info = { serialNumber: cached?.serialNumber, firmware: cached?.firmware };
         device.on('update', () => this.refresh());
     }
@@ -147,13 +149,13 @@ export class MatterThermostat {
             return this.pending.value;
         }
         const d = this.device;
-        const target = d.mode === 'off' ? d.get(Code.SCHEDULER_SETPOINT_MANUAL) : d.targetTemperature;
+        const target = showsAsOff(d.mode) ? d.get(Code.SCHEDULER_SETPOINT_MANUAL) : d.targetTemperature;
         return clamp(target ?? 20, MIN_TEMP, MAX_TEMP);
     }
     thermostatState() {
         const d = this.device;
         const temperature = d.regulatedTemperature;
-        const off = d.mode === 'off';
+        const off = showsAsOff(d.mode);
         return {
             localTemperature: temperature === null || temperature === undefined ? null : centi(temperature),
             occupiedHeatingSetpoint: centi(this.setpoint),
@@ -175,10 +177,10 @@ export class MatterThermostat {
         }
     }
     setSystemMode(systemMode) {
-        const off = this.device.mode === 'off';
+        const off = showsAsOff(this.device.mode);
         if (systemMode === SYSTEM_MODE_OFF && !off) {
-            this.log.info(`${this.device.name}: off`);
-            this.act(() => this.device.setMode('off'));
+            this.log.info(`${this.device.name}: off (${this.offMode})`);
+            this.act(() => this.device.setMode(this.offMode));
         }
         else if (systemMode !== SYSTEM_MODE_OFF && off) {
             this.log.info(`${this.device.name}: on (${this.heatMode})`);
@@ -192,7 +194,7 @@ export class MatterThermostat {
         }
         const timer = setTimeout(() => {
             this.pending = null;
-            if (this.device.mode !== 'off' && this.device.targetTemperature === temperature) {
+            if (!showsAsOff(this.device.mode) && this.device.targetTemperature === temperature) {
                 return;
             }
             try {
