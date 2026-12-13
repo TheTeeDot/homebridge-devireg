@@ -127,7 +127,7 @@ describe('MatterThermostat', () => {
       packet(Code.SCHEDULER_SETPOINT_MANUAL, int16(2200)),
     );
     // The slider keeps the manual setpoint, not the 5 °C frost setpoint
-    const thermostatUpdates = mock.updateAccessoryState.mock.calls.filter((call) => call[1] === 'thermostat');
+    const thermostatUpdates = (mock.updateAccessoryState.mock.calls as unknown[][]).filter((call) => call[1] === 'thermostat');
     expect(thermostatUpdates.at(-1)).toEqual([
       expect.any(String),
       'thermostat',
