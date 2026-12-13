@@ -23,6 +23,8 @@ import { Deferred, sleep, withTimeout } from './util.js';
 export const GRID_HOSTNAME = 'mdg-danfoss.hosted.trifork.com';
 export const GRID_PORT = 443;
 const DNS_TIMEOUT = 5_000;
+/** A house configuration is a few kB; refuse an absurd announced size. */
+const MAX_HOUSE_CONFIG = 1_000_000;
 
 const MSG_PROTOCOL_VERSION = 1;
 const MSG_PING = 4;
@@ -687,6 +689,9 @@ export class Grid {
         // (little-endian), so it cannot be mistaken for JSON.
         if (data.length > 8 && data.readUInt32LE(0) === 0) {
           total = data.readUInt32LE(4);
+          if (total > MAX_HOUSE_CONFIG) {
+            throw new ProtocolError(`The app announced ${total} bytes of house configuration`);
+          }
           data = data.subarray(8);
           this.log.debug(`House configuration is ${total} bytes, chunked`);
         }

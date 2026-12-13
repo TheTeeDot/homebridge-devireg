@@ -238,6 +238,89 @@ describe('MatterThermostat', () => {
     expect(clusters).not.toContain('electricalPowerMeasurement');
   });
 
+  it('shows a thermostat that stays offline as unreachable, then restores it', async () => {
+    vi.useFakeTimers();
+    const house = new DeviRegHouse('cd'.repeat(32), [{ peerId: PEER, name: 'Bathroom' }]);
+    const device = house.thermostats.get(PEER)!;
+    const { matter, mock, registered } = fakeMatter();
+    const log = { info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn() };
+    const deviceLog = { info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn() };
+    (device as unknown as { log: typeof deviceLog }).log = deviceLog;
+    const handler = new MatterThermostat(matter, { platform: 'DeviReg' }, device, log);
+    const internals = device as unknown as { closeTunnel(): void; cameBack(): void; notify(): void };
+    device.connected = true;
+    await handler.register();
+    feed(
+      device,
+      packet(Code.SCHEDULER_CONTROL_INFO, Buffer.from([ControlState.AT_HOME])),
+      packet(Code.HEATING_TEMPERATURE_FLOOR, int16(2340)),
+    );
+    const calls = () => mock.updateAccessoryState.mock.calls as unknown[][];
+    const reachability = () => calls().filter((c) => c[1] === 'bridgedDeviceBasicInformation').map((c) => [c[0], c[2]]);
+
+    // A short drop changes nothing
+    internals.closeTunnel();
+    vi.advanceTimersByTime(119_000);
+    expect(device.reachable).toBe(true);
+    expect(reachability()).toEqual([]);
+
+    vi.advanceTimersByTime(1_000);
+    expect(device.reachable).toBe(false);
+    expect(deviceLog.warn).toHaveBeenCalledTimes(1);
+    expect(deviceLog.warn.mock.calls[0][0]).toContain('offline for 2 min');
+    // Thermostat and its floor sensor accessory both go unreachable, readings cleared
+    expect(reachability()).toEqual([
+      [registered[0].UUID, { reachable: false }],
+      [registered[1].UUID, { reachable: false }],
+    ]);
+    expect(calls()).toContainEqual([registered[0].UUID, 'thermostat', { localTemperature: null, thermostatRunningState: { heat: false } }]);
+    expect(calls()).toContainEqual([registered[1].UUID, 'temperatureMeasurement', { measuredValue: null }]);
+
+    // Back: reachable again and the readings are sent again
+    mock.updateAccessoryState.mockClear();
+    device.connected = true;
+    internals.cameBack();
+    internals.notify();
+    expect(device.reachable).toBe(true);
+    expect(deviceLog.info.mock.calls.at(-1)![0]).toContain('back online after 2 min');
+    expect(reachability()).toEqual([
+      [registered[0].UUID, { reachable: true }],
+      [registered[1].UUID, { reachable: true }],
+    ]);
+    expect(calls()).toContainEqual([registered[1].UUID, 'temperatureMeasurement', { measuredValue: 2340 }]);
+  });
+
+  it('waits the configured time before going unreachable', async () => {
+    vi.useFakeTimers();
+    const { device } = await setup();
+    device.offlineGrace = 30_000;
+    (device as unknown as { closeTunnel(): void }).closeTunnel();
+    vi.advanceTimersByTime(30_000);
+    expect(device.reachable).toBe(false);
+  });
+
+  it('never lets a rejected update escape', async () => {
+    const { device, mock } = await setup();
+    mock.updateAccessoryState.mockRejectedValue(new Error('Matter is not running'));
+    mock.updatePlatformAccessories.mockImplementation(() => {
+      throw new Error('gone');
+    });
+    const unhandled = vi.fn();
+    process.on('unhandledRejection', unhandled);
+    try {
+      feed(
+        device,
+        packet(Code.SCHEDULER_CONTROL_INFO, Buffer.from([ControlState.AT_HOME])),
+        packet(Code.GLOBAL_SERIALNUMBER, uint32(42)),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    } finally {
+      process.off('unhandledRejection', unhandled);
+    }
+    expect(mock.updateAccessoryState).toHaveBeenCalled();
+    expect(unhandled).not.toHaveBeenCalled();
+  });
+
   it('debounces setpoint changes', async () => {
     vi.useFakeTimers();
     const { device, accessory } = await setup();

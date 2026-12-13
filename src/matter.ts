@@ -89,6 +89,8 @@ export class MatterThermostat {
   private pending: { value: number; timer: NodeJS.Timeout } | null = null;
   private lastState = '';
   private lastEnergy: { value: number; at: number } | null = null;
+  /** What controllers were last told about reachability (registering says reachable). */
+  private shownReachable = true;
   private energyTimer: NodeJS.Timeout | null = null;
   private registered = false;
   private info: { serialNumber?: string; firmware?: string };
@@ -254,11 +256,38 @@ export class MatterThermostat {
     };
   }
 
+  /**
+   * Push state to the bridge. Homebridge rejects an update while Matter is
+   * not running or the accessory is gone; that must not become an unhandled
+   * rejection, which would stop the bridge.
+   */
+  private update(uuid: string, cluster: string, attributes: Record<string, unknown>, partId?: string): void {
+    this.safely(`update ${cluster}`, () =>
+      partId === undefined
+        ? this.matter.updateAccessoryState(uuid, cluster, attributes)
+        : this.matter.updateAccessoryState(uuid, cluster, attributes, partId),
+    );
+  }
+
+  private updateAccessories(accessories: MatterAccessory<MatterContext>[]): void {
+    this.safely('update the accessory', () => this.matter.updatePlatformAccessories(accessories));
+  }
+
+  private safely(what: string, call: () => Promise<unknown> | undefined): void {
+    const report = (err: unknown) => this.log.debug(`${this.device.name}: could not ${what}: ${(err as Error).message}`);
+    try {
+      call()?.catch(report);
+    } catch (err) {
+      report(err);
+    }
+  }
+
   /** Register (or re-register) with the bridge, then push the current state. */
   async register(): Promise<void> {
     await this.matter.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, this.buildAll());
     this.registered = true;
     this.lastState = '';
+    this.shownReachable = true;
     this.refresh();
   }
 
@@ -293,7 +322,7 @@ export class MatterThermostat {
       return;
     }
     this.lastEnergy = { value: energy, at: Date.now() };
-    void this.matter.updateAccessoryState(this.uuid, 'electricalEnergyMeasurement', {
+    this.update(this.uuid, 'electricalEnergyMeasurement', {
       cumulativeEnergyImported: { energy, endTimestamp: Math.floor(Date.now() / 1_000) },
     });
   }
@@ -386,6 +415,9 @@ export class MatterThermostat {
     }
     const d = this.device;
     this.updateInfo();
+    if (d.reachable !== this.shownReachable) {
+      this.setReachable(d.reachable);
+    }
     if (!d.connected || d.mode === undefined) {
       return;
     }
@@ -420,20 +452,58 @@ export class MatterThermostat {
 
     const changed = (a: unknown, b: unknown) => JSON.stringify(a) !== JSON.stringify(b);
     if (!previous || changed(previous[0], thermostat)) {
-      void this.matter.updateAccessoryState(this.uuid, 'thermostat', thermostat);
+      this.update(this.uuid, 'thermostat', thermostat);
     }
     if (this.energyEnabled && (!previous || previous[2] !== power)) {
-      void this.matter.updateAccessoryState(this.uuid, 'electricalPowerMeasurement', { activePower: power });
+      this.update(this.uuid, 'electricalPowerMeasurement', { activePower: power });
     }
     for (const [id, [cluster, attributes]] of Object.entries(parts)) {
       if (enabled[id] && (!previous || changed(previous[1][id], parts[id]))) {
         if (this.grouped) {
-          void this.matter.updateAccessoryState(this.uuid, cluster, attributes, id);
+          this.update(this.uuid, cluster, attributes, id);
         } else {
-          void this.matter.updateAccessoryState(this.extraUuid(id), cluster, attributes);
+          this.update(this.extraUuid(id), cluster, attributes);
         }
       }
     }
+  }
+
+  /**
+   * Tell controllers a thermostat is (un)reachable, on the thermostat and on
+   * each extra published on its own. While unreachable the readings are
+   * cleared too, so a controller that ignores reachability shows no value
+   * rather than a stale one; on return everything is sent again.
+   */
+  private setReachable(reachable: boolean): void {
+    this.shownReachable = reachable;
+    const uuids = this.uuids;
+    for (const uuid of uuids) {
+      this.update(uuid, 'bridgedDeviceBasicInformation', { reachable });
+    }
+    if (reachable) {
+      this.lastState = '';
+      return;
+    }
+    this.update(this.uuid, 'thermostat', {
+      localTemperature: null,
+      thermostatRunningState: { heat: false },
+    });
+    if (this.energyEnabled) {
+      this.update(this.uuid, 'electricalPowerMeasurement', { activePower: null });
+    }
+    for (const part of this.extras()) {
+      if (part.deviceType !== this.matter.deviceTypes.TemperatureSensor) {
+        continue;
+      }
+      const attributes = { measuredValue: null };
+      if (this.grouped) {
+        this.update(this.uuid, 'temperatureMeasurement', attributes, part.id);
+      } else {
+        this.update(this.extraUuid(part.id), 'temperatureMeasurement', attributes);
+      }
+    }
+    // Send everything again once it is back
+    this.lastState = '';
   }
 
   private updateInfo(): void {
@@ -444,7 +514,7 @@ export class MatterThermostat {
       return;
     }
     this.info = { serialNumber, firmware };
-    void this.matter.updatePlatformAccessories([
+    this.updateAccessories([
       {
         ...this.build(),
         serialNumber: this.serialNumber,

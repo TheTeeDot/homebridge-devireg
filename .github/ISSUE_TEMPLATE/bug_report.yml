@@ -1,0 +1,32 @@
+name: Bug report
+description: Something does not work as it should
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: Plugin, Homebridge, Node.js, and iOS or Android with the DEVIsmart app version if it is about pairing
+      placeholder: homebridge-devireg 0.1.0, Homebridge 2.6.0, Node 24.11, iOS 27.2
+    validations:
+      required: true
+  - type: dropdown
+    id: publish
+    attributes:
+      label: Published over
+      options: [Matter, HomeKit (HAP), Not sure]
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log
+      description: >-
+        Homebridge log lines from the plugin, with debug logging on if you can
+        (Homebridge settings > Homebridge Debug Mode). Never paste your
+        privateKey or devi_config.json.
+      render: text

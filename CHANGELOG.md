@@ -1,19 +1,31 @@
 # Changelog
 
-## Unreleased
+All notable changes are listed here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/). Each release on GitHub carries the
+notes of its section.
 
-- Over Matter, the floor and room sensors, window sensor and switches are now separate accessories, so Apple Home shows each thermostat as its own tile; Apple Home grouped them into one tile that couldn't be split, sometimes with a sensor on it. Option `groupExtras` keeps the old layout.
-- Estimated power and energy over Matter, for Apple Home's Energy view: heater power while heating, and lifetime on-time × heater power (like the DEVIsmart app). Optional per-thermostat heater power for external relays. Option `energy` to turn it off.
+## [Unreleased]
 
-## 0.1.0 (unreleased)
+## [0.1.0] - Unreleased
 
-First version, ported from [devireg-ha](https://github.com/infestdead/devireg-ha) 0.1.8.
+First release, ported from [devireg-ha](https://github.com/infestdead/devireg-ha) 0.1.8.
+
+### Added
 
 - SecureDeviceGrid client and DEVIreg Smart protocol in TypeScript.
-- Thermostats published over Matter (Homebridge 2.3+ with Matter on) or HomeKit.
-- Floor and room temperature sensors, open window sensor, vacation and frost protection switches.
+- Thermostats published over Matter (Homebridge 2.3 or later with Matter on) or HomeKit.
+- Floor and room temperature sensors, open window sensor, and vacation and frost protection switches. Over Matter they are separate accessories, so Apple Home shows each thermostat as its own tile; `groupExtras` makes them parts of the thermostat instead.
 - Pairing with the DEVIsmart app from the plugin's settings page, or `devireg-pair` in a terminal; import of `devi_config.json`.
-- Pairing with the iOS DEVIsmart app: it sends the house by calling the plugin back, which devireg-ha does not answer ("couldn't send configuration"). Found by [ha-danfoss](https://github.com/soundvibe/ha-danfoss) PR #45.
-- Writes to the thermostat are limited to the settings the DEVIsmart app changes, at their exact sizes; setpoints outside 5 to 35 °C are refused.
-- Pause (frost protection) shows as Off in Apple Home, and a new "Turning off" option lets Off switch to pause instead of off.
+- Pairing with the iOS DEVIsmart app, which sends the house by calling the plugin back; devireg-ha does not answer that call ("couldn't send configuration"). Found by [ha-danfoss](https://github.com/soundvibe/ha-danfoss) PR #45.
+- Pause (frost protection) shows as Off; `offMode` lets Off switch to pause instead of off.
+- Estimated power and energy over Matter, for Apple Home's Energy view: heater power while heating, and lifetime on-time × heater power, like the DEVIsmart app. Optional heater power per thermostat for external relays; `energy` turns it off.
+- A thermostat offline for longer than `offlineAfter` minutes (default 2) shows as not responding, and comes back on its own when it reconnects. The log gets one line when it goes offline and one when it is back.
 - The settings page saves the plugin's block on first open, so a child bridge can be set up before pairing.
+
+### Security
+
+- Writes to the thermostat are limited to the settings the DEVIsmart app changes, at their exact sizes; setpoints outside 5 to 35 °C are refused. The thermostat does not check what it is sent, so a malformed write could corrupt its configuration.
+
+[Unreleased]: https://github.com/TheTeeDot/homebridge-devireg/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/TheTeeDot/homebridge-devireg/releases/tag/v0.1.0

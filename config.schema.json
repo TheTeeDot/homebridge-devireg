@@ -51,6 +51,14 @@
         "default": false,
         "description": "Publish the sensors and switches as parts of the thermostat instead of separate accessories. Apple Home then shows them as one tile that can't be split, and may put a sensor on it instead of the thermostat."
       },
+      "offlineAfter": {
+        "title": "Show as not responding after (minutes)",
+        "type": "number",
+        "default": 2,
+        "minimum": 0,
+        "maximum": 60,
+        "description": "How long a thermostat may lose its cloud connection before Apple Home shows it as not responding. Short drops are normal and are ignored."
+      },
       "energy": {
         "title": "Energy (Matter)",
         "type": "boolean",
@@ -121,6 +129,7 @@
   "layout": [
     "name",
     "publishAs",
+    "offlineAfter",
     {
       "type": "fieldset",
       "title": "Extras",
