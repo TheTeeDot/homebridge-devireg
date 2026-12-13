@@ -1,0 +1,123 @@
+{
+  "pluginAlias": "DeviReg",
+  "pluginType": "platform",
+  "singular": true,
+  "customUi": true,
+  "headerDisplay": "Danfoss DEVIreg Smart floor heating thermostats, through the DEVIsmart cloud. Pair with the DEVIsmart app above (Settings > Share house > Generate OTP).",
+  "footerDisplay": "The private key is the identity this plugin paired with. Keep it secret: anyone with it can control your thermostats.",
+  "schema": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "title": "Name",
+        "type": "string",
+        "default": "DEVIreg Smart",
+        "required": true
+      },
+      "publishAs": {
+        "title": "Publish as",
+        "type": "string",
+        "default": "auto",
+        "oneOf": [
+          { "title": "Automatic: Matter when this bridge has Matter turned on, otherwise HomeKit", "enum": ["auto"] },
+          { "title": "Matter", "enum": ["matter"] },
+          { "title": "HomeKit (HAP)", "enum": ["hap"] }
+        ],
+        "description": "Matter needs Homebridge 2.3 or later with Matter turned on for this plugin's child bridge."
+      },
+      "heatMode": {
+        "title": "Turning on (Matter)",
+        "type": "string",
+        "default": "schedule",
+        "oneOf": [
+          { "title": "Follow the weekly schedule", "enum": ["schedule"] },
+          { "title": "Manual temperature", "enum": ["manual"] }
+        ],
+        "description": "What Heat switches to after Off, since Matter thermostats have no schedule mode. HomeKit (HAP) has separate Heat (manual) and Auto (schedule) modes."
+      },
+      "floorSensor": {
+        "title": "Floor temperature sensor",
+        "type": "boolean",
+        "default": true
+      },
+      "roomSensor": {
+        "title": "Room temperature sensor",
+        "type": "boolean",
+        "default": false,
+        "description": "Useful when the thermostat regulates on the floor sensor, so its own temperature is the floor."
+      },
+      "windowSensor": {
+        "title": "Open window contact sensor",
+        "type": "boolean",
+        "default": false
+      },
+      "vacationSwitch": {
+        "title": "Vacation switch",
+        "type": "boolean",
+        "default": false
+      },
+      "frostProtectionSwitch": {
+        "title": "Frost protection (pause) switch",
+        "type": "boolean",
+        "default": false
+      },
+      "privateKey": {
+        "title": "Private key",
+        "type": "string",
+        "pattern": "^[0-9a-fA-F]{64}$",
+        "description": "Filled in by pairing."
+      },
+      "houseName": {
+        "title": "House",
+        "type": "string"
+      },
+      "rooms": {
+        "title": "Thermostats",
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "name": { "title": "Name", "type": "string" },
+            "peerId": {
+              "title": "Peer ID",
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{64}$",
+              "required": true
+            }
+          }
+        }
+      }
+    }
+  },
+  "layout": [
+    "name",
+    "publishAs",
+    {
+      "type": "fieldset",
+      "title": "Extras",
+      "expandable": true,
+      "items": ["floorSensor", "roomSensor", "windowSensor", "vacationSwitch", "frostProtectionSwitch", "heatMode"]
+    },
+    {
+      "type": "fieldset",
+      "title": "Pairing details",
+      "expandable": true,
+      "expanded": false,
+      "items": [
+        "houseName",
+        "privateKey",
+        {
+          "key": "rooms",
+          "type": "array",
+          "items": [
+            {
+              "type": "flex",
+              "flex-flow": "row wrap",
+              "items": ["rooms[].name", "rooms[].peerId"]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
