@@ -1,7 +1,7 @@
 {
   "name": "homebridge-devireg",
   "displayName": "DEVIreg Smart",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Homebridge plugin for Danfoss DEVIreg Smart Wi-Fi floor heating thermostats, via the DEVIsmart cloud relay (SecureDeviceGrid).",
   "type": "module",
   "main": "dist/index.js",

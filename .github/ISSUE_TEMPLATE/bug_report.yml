@@ -13,7 +13,7 @@ body:
     attributes:
       label: Versions
       description: Plugin, Homebridge, Node.js, and iOS or Android with the DEVIsmart app version if it is about pairing
-      placeholder: homebridge-devireg 0.1.1, Homebridge 2.6.0, Node 24.11, iOS 27.2
+      placeholder: homebridge-devireg 0.1.2, Homebridge 2.6.0, Node 24.11, iOS 27.2
     validations:
       required: true
   - type: dropdown
