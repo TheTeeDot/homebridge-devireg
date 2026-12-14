@@ -26,6 +26,10 @@ is published to npm under the `beta` tag and marked as a pre-release on GitHub.
    git push origin vx.y.z
    ```
 
+   Or, in the browser: **Releases > Draft a new release**, type `vx.y.z` as
+   a new tag on `main`, title it `vx.y.z` and publish it. The workflow fills
+   in the notes.
+
 3. The Release workflow checks that the tag matches `package.json`, runs the
    checks again, stages the package on npm with provenance, and creates the
    GitHub release with the notes from `CHANGELOG.md`.
@@ -41,6 +45,10 @@ old commit):
 git tag -d vx.y.z && git push origin :refs/tags/vx.y.z
 git checkout main && git pull && git tag vx.y.z && git push origin vx.y.z
 ```
+
+In the browser: delete the release (**Releases**, open it, **Delete**), then
+the tag (**Tags**, the tag's menu, **Delete tag**), and publish the release
+again as in step 2.
 
 ## npm access (once)
 
