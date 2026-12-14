@@ -1,6 +1,7 @@
 name: Release
 
-# Push a tag like v1.2.3 (see RELEASING.md). This checks and builds the
+# Push a tag like v1.2.3, or publish a GitHub release with a new tag
+# (see RELEASING.md). This checks and builds the
 # package, stages it on npm with provenance for a maintainer to approve
 # (npmjs.com > the package > Staged Packages, with 2FA), and creates the
 # GitHub release with that version's notes from CHANGELOG.md.
@@ -54,6 +55,12 @@ jobs:
             *-*) prerelease=--prerelease ;;
             *) prerelease= ;;
           esac
-          gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag $prerelease
+          # A release made in the browser creates the tag itself, so the
+          # release can already exist: then only fill in its notes
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release edit "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" $prerelease
+          else
+            gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag $prerelease
+          fi
         env:
           GH_TOKEN: ${{ github.token }}
