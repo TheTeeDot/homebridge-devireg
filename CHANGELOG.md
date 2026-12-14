@@ -7,9 +7,9 @@ notes of its section.
 
 ## [Unreleased]
 
-## [0.1.1] - 2026-12-14
+## [0.1.2] - 2026-12-14
 
-First release (0.1.0 was never published), ported from [devireg-ha](https://github.com/infestdead/devireg-ha) 0.1.8.
+First release (0.1.0 was never published, and 0.1.1 was withdrawn from npm and replaced by this version unchanged), ported from [devireg-ha](https://github.com/infestdead/devireg-ha) 0.1.8.
 
 ### Added
 
@@ -27,5 +27,5 @@ First release (0.1.0 was never published), ported from [devireg-ha](https://gith
 
 - Writes to the thermostat are limited to the settings the DEVIsmart app changes, at their exact sizes; setpoints outside 5 to 35 °C are refused. The thermostat does not check what it is sent, so a malformed write could corrupt its configuration.
 
-[Unreleased]: https://github.com/TheTeeDot/homebridge-devireg/compare/v0.1.1...HEAD
-[0.1.1]: https://github.com/TheTeeDot/homebridge-devireg/releases/tag/v0.1.1
+[Unreleased]: https://github.com/TheTeeDot/homebridge-devireg/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/TheTeeDot/homebridge-devireg/releases/tag/v0.1.2
