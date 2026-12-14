@@ -1,8 +1,9 @@
 name: Release
 
 # Push a tag like v1.2.3 (see RELEASING.md). This checks and builds the
-# package, publishes it to npm with provenance, and creates the GitHub
-# release with that version's notes from CHANGELOG.md.
+# package, stages it on npm with provenance for a maintainer to approve
+# (npmjs.com > the package > Staged Packages, with 2FA), and creates the
+# GitHub release with that version's notes from CHANGELOG.md.
 on:
   push:
     tags: ['v*']
@@ -15,13 +16,13 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
           cache: npm
-      # Trusted publishing needs npm 11.5.1 or later
+      # Staged publishing needs npm 11.15 or later
       - run: npm install -g npm@latest
       - name: Check the tag matches package.json
         run: |
@@ -36,11 +37,13 @@ jobs:
       - run: npm run build
       - name: Check dist/ is up to date
         run: test -z "$(git status --porcelain -- dist)" || (git status --short -- dist; echo "Run npm run build and commit dist/"; exit 1)
-      - name: Publish to npm
+      # npm trusted publishing only allows staging by default: the version
+      # goes live once a maintainer approves it with 2FA
+      - name: Stage on npm
         run: |
           case "$VERSION" in
-            *-*) npm publish --provenance --access public --tag beta ;;
-            *) npm publish --provenance --access public ;;
+            *-*) npm stage publish --provenance --access public --tag beta ;;
+            *) npm stage publish --provenance --access public ;;
           esac
         env:
           # Not needed once trusted publishing is set up on npmjs.com

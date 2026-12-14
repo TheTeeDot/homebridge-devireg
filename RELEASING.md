@@ -27,18 +27,26 @@ is published to npm under the `beta` tag and marked as a pre-release on GitHub.
    ```
 
 3. The Release workflow checks that the tag matches `package.json`, runs the
-   checks again, publishes to npm with provenance, and creates the GitHub
-   release with the notes from `CHANGELOG.md`.
+   checks again, stages the package on npm with provenance, and creates the
+   GitHub release with the notes from `CHANGELOG.md`.
+4. Approve the staged version on npmjs.com (the package's **Staged
+   Packages** tab, or `npm stage list` and `npm stage approve <id>`). It goes
+   live on npm only then.
+
+If the workflow fails, fix it on `main`, then move the tag to the fixed
+commit and push it again (a re-run would use the workflow as it was at the
+old commit):
+
+```sh
+git tag -d vx.y.z && git push origin :refs/tags/vx.y.z
+git checkout main && git pull && git tag vx.y.z && git push origin vx.y.z
+```
 
 ## npm access (once)
 
-The first version has to be published by hand, since npm only lets you set
-up publishing for a package that exists: run `npm login` and `npm publish
---access public` from a clean checkout of the tagged commit (after
-`npm ci && npm run build`), then create the GitHub release for that tag.
-
-After that, on npmjs.com open the package's **Settings > Trusted publishing**
-and add GitHub Actions with owner `TheTeeDot`, repository
-`homebridge-devireg` and workflow `release.yml`. The workflow then publishes
-without a stored token. (Alternatively, store an npm automation token as the
-`NPM_TOKEN` repository secret.)
+On npmjs.com open the package's **Settings > Trusted publishing** and add
+GitHub Actions with owner `TheTeeDot`, repository `homebridge-devireg` and
+workflow `release.yml` (all case-sensitive). Keep its default of allowing
+staged publishes only: each release then waits for your approval with 2FA,
+and is published as GitHub Actions rather than your account. A new trusted
+publisher must be used within 2 days or it expires.
