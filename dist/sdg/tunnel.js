@@ -106,6 +106,8 @@ function connect(host, port, timeout) {
         socket.once('connect', () => {
             clearTimeout(timer);
             socket.setNoDelay(true);
+            // Lets the OS notice a connection that died without a FIN
+            socket.setKeepAlive(true, 30_000);
             resolve(socket);
         });
         socket.once('error', (err) => {

@@ -261,6 +261,8 @@ export class FakeGrid {
   readonly calls: proto.Fields[] = [];
   readonly callReplies: proto.Fields[] = [];
   pings = 0;
+  /** Set false to stop answering pings, like a grid connection that died silently. */
+  answerPings = true;
   refuseCalls = 0;
   /** When set, the phone calls the client back with this protocol on CALL_REMOTE. */
   callBackProtocol: string | null = null;
@@ -325,6 +327,9 @@ export class FakeGrid {
         tunnel.send(data); // PROTOCOL_VERSION
       } else if (msgType === 4) {
         this.pings += 1;
+        if (!this.answerPings) {
+          continue;
+        }
         tunnel.send(Buffer.concat([Buffer.from([5]), proto.encode([[1, proto.VARINT, fields.get(1) as number]])]));
       } else if (msgType === 13) {
         this.callReplies.push(fields);

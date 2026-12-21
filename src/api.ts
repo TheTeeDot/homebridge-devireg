@@ -263,13 +263,18 @@ export async function pair(
     grid.close();
   }
 
-  const rooms = (config.rooms ?? [])
-    .filter((room) => room.peerId)
-    .map((room): Room => ({ peerId: String(room.peerId).trim().toLowerCase(), name: room.roomName ?? '' }));
+  // The house comes from the phone: keep only well-formed rooms, as strings
+  const rooms = (Array.isArray(config?.rooms) ? config.rooms : [])
+    .filter((room) => room && isHexKey(room.peerId))
+    .map((room): Room => ({
+      peerId: String(room.peerId).trim().toLowerCase(),
+      name: typeof room.roomName === 'string' ? room.roomName.slice(0, 64) : '',
+    }));
   if (!rooms.length) {
     throw new DeviRegError('The shared house has no DEVIreg Smart thermostats');
   }
-  return { privateKey: key.toString('hex'), houseName: config.houseName || 'DEVIreg', rooms };
+  const houseName = typeof config?.houseName === 'string' && config.houseName ? config.houseName.slice(0, 64) : 'DEVIreg';
+  return { privateKey: key.toString('hex'), houseName, rooms };
 }
 
 /** "45 s", "2 min" or "3 h 5 min", for the log. */
@@ -478,6 +483,9 @@ export class Thermostat extends EventEmitter<{ update: [] }> {
 
   /** Start the clock that marks the thermostat unreachable if it stays down. */
   private wentDown(): void {
+    if (this.stopping) {
+      return; // Shutting down: no timer may outlive the plugin
+    }
     this.downSince ??= Date.now();
     this.offlineTimer ??= setTimeout(() => {
       this.offlineTimer = null;
@@ -771,7 +779,12 @@ export class DeviRegHouse {
     }
     this.gridPending ??= (async () => {
       try {
-        const grid = new Grid(this.privateKey, { servers: this.servers, log: this.log });
+        const grid = new Grid(this.privateKey, {
+          servers: this.servers,
+          log: this.log,
+          // Thermostats waiting to retry get a new grid right away
+          onDisconnect: () => this.thermostats.forEach((t) => t.reconnectSoon()),
+        });
         await grid.connect();
         this.grid = grid;
         return grid;

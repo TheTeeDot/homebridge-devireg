@@ -43,7 +43,6 @@ const MSG_PAIRING_RESPONSE = 4;
 const MSG_PAIRING_RESULT = 5;
 
 const PROTOCOL_VERSION_MAGIC = 0xf09d8ca8;
-const PING_INTERVAL = 30_000;
 const MIN_OTP_LENGTH = 7;
 
 export const PROTOCOL_DOMINION = 'dominion-1.0';
@@ -64,6 +63,14 @@ export const timing = {
   shuffle,
   /** How long to wait for the iOS app to call back after pairing. */
   callbackTimeout: 30_000,
+  /** How often the grid is pinged. */
+  pingInterval: 30_000,
+  /**
+   * How long without a PONG before the grid connection counts as dead. A
+   * connection can die without the socket noticing (a router dropping it, a
+   * laptop asleep), and the grid must then be replaced.
+   */
+  pongTimeout: 75_000,
 };
 
 /** A call another peer made to us through the grid (message 12). */
@@ -78,6 +85,8 @@ export interface IncomingCall {
 
 /** At most this many calls wait for an answer; pairing expects one. */
 const MAX_PENDING_CALLS = 4;
+/** Calls kept for the pairing log; older ones are dropped so the list can't grow without end. */
+const MAX_LOGGED_CALLS = 16;
 
 export type Server = [host: string, port: number];
 
@@ -163,6 +172,7 @@ export class Grid {
   private pingSeq = 0;
   private pingDelay: number | undefined;
   private lastPing = 0;
+  private lastPong = 0;
   private connectedDeferred: Deferred<void> | null = null;
   /** Calls other peers made to us, as [peer ID, protocol]. */
   readonly incomingCalls: [string, string][] = [];
@@ -228,13 +238,21 @@ export class Grid {
       this.close();
       throw err;
     }
+    this.lastPong = Date.now();
     this.pinger = setInterval(() => {
+      const silent = Date.now() - this.lastPong;
+      if (silent > timing.pongTimeout) {
+        this.log.debug(`Grid silent for ${Math.round(silent / 1_000)} s, dropping the connection`);
+        this.close();
+        this.options.onDisconnect?.();
+        return;
+      }
       try {
         this.ping();
       } catch (err) {
         this.log.debug(`Grid ping failed: ${(err as Error).message}`);
       }
-    }, PING_INTERVAL);
+    }, timing.pingInterval);
     this.pinger.unref?.();
   }
 
@@ -307,6 +325,7 @@ export class Grid {
       }
       this.ping();
     } else if (msgType === MSG_PONG) {
+      this.lastPong = Date.now();
       if (proto.decode(body).get(1) === this.pingSeq - 1) {
         this.pingDelay = Date.now() - this.lastPing;
       }
@@ -343,6 +362,9 @@ export class Grid {
         return;
       }
       this.incomingCalls.push([call.peerId, call.protocol]);
+      if (this.incomingCalls.length > MAX_LOGGED_CALLS) {
+        this.incomingCalls.shift();
+      }
       if (this.acceptingCalls && this.pendingCalls.length < MAX_PENDING_CALLS) {
         this.log.debug(`Incoming call from ${call.peerId.slice(0, 8)}… with protocol ${call.protocol}`);
         this.pendingCalls.push(call);
