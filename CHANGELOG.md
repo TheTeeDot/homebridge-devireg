@@ -7,6 +7,8 @@ notes of its section.
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-21
+
 ### Fixed
 
 - A grid connection that dies without the socket noticing (a router dropping it, a host waking from sleep) is now replaced after 75 seconds without an answer to its pings. Before, the thermostats could stay offline until Homebridge restarted. TCP keepalive is on for every connection too.
@@ -42,5 +44,6 @@ First release (0.1.0 was never published, and 0.1.1 was withdrawn from npm and r
 
 - Writes to the thermostat are limited to the settings the DEVIsmart app changes, at their exact sizes; setpoints outside 5 to 35 °C are refused. The thermostat does not check what it is sent, so a malformed write could corrupt its configuration.
 
-[Unreleased]: https://github.com/TheTeeDot/homebridge-devireg/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/TheTeeDot/homebridge-devireg/compare/v0.1.3...HEAD
+[0.1.3]: https://github.com/TheTeeDot/homebridge-devireg/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/TheTeeDot/homebridge-devireg/releases/tag/v0.1.2
