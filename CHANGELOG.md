@@ -7,6 +7,21 @@ notes of its section.
 
 ## [Unreleased]
 
+### Fixed
+
+- A grid connection that dies without the socket noticing (a router dropping it, a host waking from sleep) is now replaced after 75 seconds without an answer to its pings. Before, the thermostats could stay offline until Homebridge restarted. TCP keepalive is on for every connection too.
+- Thermostats waiting to retry reconnect as soon as the grid connection drops, instead of waiting out their back-off.
+- No timer is left running after shutdown.
+
+### Security
+
+- The house the DEVIsmart app sends while pairing is checked: rooms without a valid peer ID are dropped, and names that are not text are ignored or cut to 64 characters, so a malformed house can't stop the plugin from starting.
+- The list of calls kept for the pairing log is capped, so it can't grow without end.
+
+### Changed
+
+- Tested against Homebridge 2.6.0.
+
 ## [0.1.2] - 2026-12-14
 
 First release (0.1.0 was never published, and 0.1.1 was withdrawn from npm and replaced by this version unchanged), ported from [devireg-ha](https://github.com/infestdead/devireg-ha) 0.1.8.

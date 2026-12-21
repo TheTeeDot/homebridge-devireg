@@ -240,6 +240,45 @@ describe('against a fake grid', () => {
     }
   });
 
+  it('replaces a grid connection that stops answering pings', async () => {
+    timing.pingInterval = 50;
+    timing.pongTimeout = 200;
+    const thermostat = new FakeThermostat(packet(Code.HEATING_TEMPERATURE_ROOM, int16(2150)));
+    grid = new FakeGrid(thermostat);
+    const servers = await grid.start();
+    const house = new DeviRegHouse(generatePrivateKey().toString('hex'), [{ peerId: thermostat.peerId, name: 'Bath' }], {
+      servers,
+    });
+    try {
+      house.start();
+      const t = house.thermostats.get(thermostat.peerId)!;
+      await vi.waitFor(() => expect(t.connected).toBe(true), { timeout: 5_000 });
+      const first = await house.getGrid();
+      grid.answerPings = false;
+      await vi.waitFor(() => expect(first.connected).toBe(false), { timeout: 5_000 });
+      grid.answerPings = true;
+      const second = await house.getGrid();
+      expect(second).not.toBe(first);
+      expect(second.connected).toBe(true);
+    } finally {
+      await house.stop();
+    }
+  });
+
+  it('leaves no offline timer running after stop', async () => {
+    const thermostat = new FakeThermostat(packet(Code.HEATING_TEMPERATURE_ROOM, int16(2150)));
+    grid = new FakeGrid(thermostat);
+    const servers = await grid.start();
+    const house = new DeviRegHouse(generatePrivateKey().toString('hex'), [{ peerId: thermostat.peerId, name: 'Bath' }], {
+      servers,
+    });
+    const t = house.thermostats.get(thermostat.peerId)!;
+    house.start();
+    await vi.waitFor(() => expect(t.connected).toBe(true), { timeout: 5_000 });
+    await house.stop();
+    expect(t['offlineTimer']).toBeNull();
+  });
+
   it('refuses a relay that hands over a different peer', async () => {
     const thermostat = new FakeThermostat(Buffer.alloc(0));
     grid = new FakeGrid(thermostat);
@@ -276,6 +315,27 @@ describe('against a fake grid', () => {
     const request = JSON.parse(phone.received[0].toString());
     expect(request.phoneName).toBe('Homebridge');
     expect(request.chunkedMessage).toBe(true);
+  });
+
+  it('keeps only well-formed rooms from the house the app sends', async () => {
+    const phone = new FakePhone({
+      houseName: { not: 'a string' },
+      rooms: [
+        { peerId: 'not hex', roomName: 'Bad' },
+        null,
+        { peerId: 'CD'.repeat(32), roomName: { evil: true } },
+        { peerId: 'AB'.repeat(32), roomName: 'x'.repeat(500) },
+      ],
+    });
+    grid = new FakeGrid(phone);
+    const servers = await grid.start();
+    fakePairing(phone);
+    const result = await pair('123-456-789', 'Homebridge', { servers });
+    expect(result.houseName).toBe('DEVIreg');
+    expect(result.rooms).toEqual([
+      { peerId: 'cd'.repeat(32), name: '' },
+      { peerId: 'ab'.repeat(32), name: 'x'.repeat(64) },
+    ]);
   });
 
   it('retries when the relay refuses', async () => {

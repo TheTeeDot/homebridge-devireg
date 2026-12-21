@@ -129,6 +129,8 @@ function connect(host: string, port: number, timeout: number): Promise<net.Socke
     socket.once('connect', () => {
       clearTimeout(timer);
       socket.setNoDelay(true);
+      // Lets the OS notice a connection that died without a FIN
+      socket.setKeepAlive(true, 30_000);
       resolve(socket);
     });
     socket.once('error', (err) => {
