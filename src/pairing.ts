@@ -9,6 +9,7 @@ import {
   DeviRegError,
   InvalidOtp,
   KeyNotAccepted,
+  MAX_NAME,
   type PairingResult,
   checkThermostats,
   generatePrivateKey,
@@ -52,7 +53,7 @@ export async function pairWithOtp(
   log: Log = silentLog,
 ): Promise<PairingResult> {
   try {
-    return await pair(otp, userName || 'Homebridge', { privateKey, log });
+    return await pair(otp, userName.trim().slice(0, MAX_NAME) || 'Homebridge', { privateKey, log });
   } catch (err) {
     log.warn(`Pairing failed: ${(err as Error).message}`);
     throw new PairingError(describeError(err));

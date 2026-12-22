@@ -7,6 +7,20 @@ notes of its section.
 
 ## [Unreleased]
 
+### Fixed
+
+- A command sent just as a thermostat's connection dropped now fails as "not connected", so Apple Home shows a communication error, instead of an unexpected error in the log.
+- A room name in the config that is not text (for example a number typed in the JSON editor) no longer stops the plugin from starting.
+- `offlineAfter` is capped at a day. A much larger value made the offline timer fire at once.
+
+### Security
+
+- An imported `devi_config.json` may list at most 32 thermostats, and names are cut to 64 characters, as for pairing. The name shown in the DEVIsmart app is cut to 64 characters too.
+
+### Changed
+
+- Matter updates compare each cluster with what was last sent, without parsing the previous state again on every reading.
+
 ## [0.1.3] - 2026-12-21
 
 ### Fixed

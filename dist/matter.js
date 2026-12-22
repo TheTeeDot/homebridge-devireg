@@ -64,7 +64,8 @@ export class MatterThermostat {
     heatMode;
     offMode;
     pending = null;
-    lastState = '';
+    /** What was last sent to controllers, as JSON per cluster or extra. */
+    lastSent = new Map();
     lastEnergy = null;
     /** What controllers were last told about reachability (registering says reachable). */
     shownReachable = true;
@@ -242,7 +243,7 @@ export class MatterThermostat {
     async register() {
         await this.matter.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, this.buildAll());
         this.registered = true;
-        this.lastState = '';
+        this.lastSent.clear();
         this.shownReachable = true;
         this.refresh();
     }
@@ -340,7 +341,7 @@ export class MatterThermostat {
             }
             catch (err) {
                 this.log.warn(`${this.device.name}: could not set the temperature: ${err.message}`);
-                this.lastState = '';
+                this.lastSent.clear();
                 this.refresh();
             }
         }, SETPOINT_DEBOUNCE);
@@ -386,30 +387,23 @@ export class MatterThermostat {
             [PART_FROST]: this.config.frostProtectionSwitch ?? false,
         };
         // Matter pushes every write to controllers; only send what changed
-        const snapshot = JSON.stringify([thermostat, parts, power]);
-        if (snapshot === this.lastState) {
-            return;
-        }
-        const previous = this.lastState
-            ? JSON.parse(this.lastState)
-            : null;
-        this.lastState = snapshot;
-        const changed = (a, b) => JSON.stringify(a) !== JSON.stringify(b);
-        if (!previous || changed(previous[0], thermostat)) {
-            this.update(this.uuid, 'thermostat', thermostat);
-        }
-        if (this.energyEnabled && (!previous || previous[2] !== power)) {
-            this.update(this.uuid, 'electricalPowerMeasurement', { activePower: power });
+        this.sendIfChanged('thermostat', thermostat, () => this.update(this.uuid, 'thermostat', thermostat));
+        if (this.energyEnabled) {
+            this.sendIfChanged('power', power, () => this.update(this.uuid, 'electricalPowerMeasurement', { activePower: power }));
         }
         for (const [id, [cluster, attributes]] of Object.entries(parts)) {
-            if (enabled[id] && (!previous || changed(previous[1][id], parts[id]))) {
-                if (this.grouped) {
-                    this.update(this.uuid, cluster, attributes, id);
-                }
-                else {
-                    this.update(this.extraUuid(id), cluster, attributes);
-                }
+            if (!enabled[id]) {
+                continue;
             }
+            this.sendIfChanged(id, attributes, () => this.grouped ? this.update(this.uuid, cluster, attributes, id) : this.update(this.extraUuid(id), cluster, attributes));
+        }
+    }
+    /** Run send when value differs from what was last sent under key. */
+    sendIfChanged(key, value, send) {
+        const json = JSON.stringify(value);
+        if (this.lastSent.get(key) !== json) {
+            this.lastSent.set(key, json);
+            send();
         }
     }
     /**
@@ -425,7 +419,7 @@ export class MatterThermostat {
             this.update(uuid, 'bridgedDeviceBasicInformation', { reachable });
         }
         if (reachable) {
-            this.lastState = '';
+            this.lastSent.clear();
             return;
         }
         this.update(this.uuid, 'thermostat', {
@@ -448,7 +442,7 @@ export class MatterThermostat {
             }
         }
         // Send everything again once it is back
-        this.lastState = '';
+        this.lastSent.clear();
     }
     updateInfo() {
         const d = this.device;
