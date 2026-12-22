@@ -17,44 +17,25 @@ is published to npm under the `beta` tag and marked as a pre-release on GitHub.
 1. On a branch, move the entries under `## [Unreleased]` in `CHANGELOG.md` to
    a new `## [x.y.z] - YYYY-MM-DD` section, update the compare links at the
    bottom, and run `npm version x.y.z --no-git-tag-version`. Open a pull
-   request and merge it once CI passes.
-2. Tag the merge commit on `main` and push the tag:
+   request. The changelog section is the draft of the release notes.
+2. Merge it once CI passes. That is the release: the Release workflow sees a
+   version npm does not have, runs the checks again, publishes it to npm with
+   provenance, then creates the `vx.y.z` tag and the GitHub release with the
+   notes from `CHANGELOG.md`.
 
-   ```sh
-   git checkout main && git pull
-   git tag vx.y.z
-   git push origin vx.y.z
-   ```
+Nothing is published while the version in `package.json` is already on npm,
+so other pull requests can be merged at any time.
 
-   Or, in the browser: **Releases > Draft a new release**, type `vx.y.z` as
-   a new tag on `main`, title it `vx.y.z` and publish it. The workflow fills
-   in the notes.
-
-3. The Release workflow checks that the tag matches `package.json`, runs the
-   checks again, stages the package on npm with provenance, and creates the
-   GitHub release with the notes from `CHANGELOG.md`.
-4. Approve the staged version on npmjs.com (the package's **Staged
-   Packages** tab, or `npm stage list` and `npm stage approve <id>`). It goes
-   live on npm only then.
-
-If the workflow fails, fix it on `main`, then move the tag to the fixed
-commit and push it again (a re-run would use the workflow as it was at the
-old commit):
-
-```sh
-git tag -d vx.y.z && git push origin :refs/tags/vx.y.z
-git checkout main && git pull && git tag vx.y.z && git push origin vx.y.z
-```
-
-In the browser: delete the release (**Releases**, open it, **Delete**), then
-the tag (**Tags**, the tag's menu, **Delete tag**), and publish the release
-again as in step 2.
+If the workflow fails, nothing needs undoing. When the cause is outside the
+repository (npm was down, or its settings were wrong), re-run the failed jobs
+from the **Actions** tab. When it is in the code, merge a fix to `main` and
+start the workflow with **Actions > Release > Run workflow**. If npm has the
+version but the GitHub release is missing, re-run only the failed job.
 
 ## npm access (once)
 
 On npmjs.com open the package's **Settings > Trusted publishing** and add
 GitHub Actions with owner `TheTeeDot`, repository `homebridge-devireg` and
-workflow `release.yml` (all case-sensitive). Keep its default of allowing
-staged publishes only: each release then waits for your approval with 2FA,
-and is published as GitHub Actions rather than your account. A new trusted
-publisher must be used within 2 days or it expires.
+workflow `release.yml` (all case-sensitive), and allow it to run
+`npm publish`, not only staged publishes. There is no npm token to store.
+A new trusted publisher must be used within 2 days or it expires.

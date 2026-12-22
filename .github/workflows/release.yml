@@ -1,66 +1,103 @@
 name: Release
 
-# Push a tag like v1.2.3, or publish a GitHub release with a new tag
-# (see RELEASING.md). This checks and builds the
-# package, stages it on npm with provenance for a maintainer to approve
-# (npmjs.com > the package > Staged Packages, with 2FA), and creates the
-# GitHub release with that version's notes from CHANGELOG.md.
+# Publishes to npm when package.json on main holds a version that npm does not
+# have yet, then creates the version tag and the GitHub release. The release
+# notes come from CHANGELOG.md. Any other change to main publishes nothing.
+#
+# npm trusts this file by its name and this repository (trusted publishing), so
+# there is no npm token to store. Renaming the file breaks publishing.
 on:
   push:
-    tags: ['v*']
+    branches: [main]
+    paths:
+      - package.json
+      - .github/workflows/release.yml
+  workflow_dispatch:
 
-permissions:
-  contents: write # create the GitHub release
-  id-token: write # npm trusted publishing and provenance
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
-  release:
+  npm:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # npm trusted publishing and provenance
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      is_new: ${{ steps.check.outputs.is_new }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v5
         with:
-          node-version: 24
+          node-version: 24 # trusted publishing needs npm 11.5.1 or later
           registry-url: https://registry.npmjs.org
-          cache: npm
-      # Staged publishing needs npm 11.15 or later
-      - run: npm install -g npm@latest
-      - name: Check the tag matches package.json
+          package-manager-cache: false
+      - name: Is this a new version?
+        id: check
         run: |
+          name=$(node -p "require('./package.json').name")
           version=$(node -p "require('./package.json').version")
-          test "v$version" = "$GITHUB_REF_NAME" || { echo "Tag $GITHUB_REF_NAME does not match package.json $version"; exit 1; }
-          echo "VERSION=$version" >> "$GITHUB_ENV"
-      - name: Release notes
-        run: node scripts/release-notes.mjs "$VERSION" > "$RUNNER_TEMP/notes.md"
-      - run: npm ci
-      - run: npm run typecheck
-      - run: npm test
+          status=$(curl -sS --retry 3 -o "$RUNNER_TEMP/npm.json" -w '%{http_code}' "https://registry.npmjs.org/$name")
+          if [ "$status" != 200 ]; then
+            echo "::error::npm answered with HTTP $status"
+            exit 1
+          fi
+          is_new=$(node -p "!Object.hasOwn(JSON.parse(fs.readFileSync(process.argv[1])).versions, process.argv[2])" "$RUNNER_TEMP/npm.json" "$version")
+          if [ "$is_new" = true ]; then
+            # Fails when CHANGELOG.md has no dated section for this version
+            node scripts/release-notes.mjs "$version"
+          else
+            echo "Version $version is on npm already. Nothing to publish."
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "is_new=$is_new" >> "$GITHUB_OUTPUT"
+      # No dependency install scripts in the job that can publish
+      - run: npm ci --ignore-scripts
+        if: steps.check.outputs.is_new == 'true'
       - run: npm run build
+        if: steps.check.outputs.is_new == 'true'
       - name: Check dist/ is up to date
+        if: steps.check.outputs.is_new == 'true'
         run: test -z "$(git status --porcelain -- dist)" || (git status --short -- dist; echo "Run npm run build and commit dist/"; exit 1)
-      # npm trusted publishing only allows staging by default: the version
-      # goes live once a maintainer approves it with 2FA
-      - name: Stage on npm
+      # Runs the typecheck, tests and build first, through "prepublishOnly"
+      - name: Publish to npm
+        if: steps.check.outputs.is_new == 'true'
+        env:
+          VERSION: ${{ steps.check.outputs.version }}
         run: |
           case "$VERSION" in
-            *-*) npm stage publish --provenance --access public --tag beta ;;
-            *) npm stage publish --provenance --access public ;;
+            *-*) npm publish --provenance --access public --tag beta ;;
+            *) npm publish --provenance --access public ;;
           esac
+
+  release:
+    needs: npm
+    if: needs.npm.outputs.is_new == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the tag and the GitHub release
+    steps:
+      - uses: actions/checkout@v5
+      - name: Create the tag and the GitHub release
         env:
-          # Not needed once trusted publishing is set up on npmjs.com
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-      - name: Create the GitHub release
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.npm.outputs.version }}
         run: |
+          node scripts/release-notes.mjs "$VERSION" > "$RUNNER_TEMP/notes.md"
           case "$VERSION" in
             *-*) prerelease=--prerelease ;;
             *) prerelease= ;;
           esac
-          # A release made in the browser creates the tag itself, so the
-          # release can already exist: then only fill in its notes
-          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
-            gh release edit "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" $prerelease
+          # A release made in the browser may already exist: then only fill in its notes
+          if gh release view "v$VERSION" > /dev/null 2>&1; then
+            gh release edit "v$VERSION" --title "v$VERSION" --notes-file "$RUNNER_TEMP/notes.md" $prerelease
           else
-            gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag $prerelease
+            gh release create "v$VERSION" --target "$GITHUB_SHA" --title "v$VERSION" --notes-file "$RUNNER_TEMP/notes.md" $prerelease
           fi
-        env:
-          GH_TOKEN: ${{ github.token }}
