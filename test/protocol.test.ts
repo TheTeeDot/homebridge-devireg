@@ -5,6 +5,7 @@ import nacl from 'tweetnacl';
 import {
   AppClosedConnection,
   CannotConnect,
+  DeviRegError,
   DeviRegHouse,
   KeyNotAccepted,
   checkThermostats,
@@ -128,8 +129,29 @@ describe('parseDeviConfig', () => {
     ['{"privateKey":"12"}', 'privateKey'],
     [JSON.stringify({ privateKey: key, rooms: [{ name: 'x' }] }), 'devicePeerID'],
     [JSON.stringify({ privateKey: key, rooms: [] }), 'no rooms'],
+    [JSON.stringify({ privateKey: key, rooms: Array(33).fill({ peerId: 'cd'.repeat(32) }) }), 'more than 32 rooms'],
   ])('rejects %s', (text, message) => {
     expect(() => parseDeviConfig(text)).toThrow(message);
+  });
+});
+
+describe('limits', () => {
+  it('cuts long names in an imported file', () => {
+    const result = parseDeviConfig(
+      JSON.stringify({ privateKey: 'ab'.repeat(32), houseName: 'h'.repeat(300), rooms: [{ peerId: 'cd'.repeat(32), name: 'n'.repeat(300) }] }),
+    );
+    expect(result.houseName).toHaveLength(64);
+    expect(result.rooms[0].name).toHaveLength(64);
+  });
+
+  it('reports a tunnel that fails to send as not connected', () => {
+    const house = new DeviRegHouse('ab'.repeat(32), [{ peerId: 'cd'.repeat(32), name: 'Bath' }]);
+    const t = house.thermostats.get('cd'.repeat(32))!;
+    t.handle(packet(Code.SCHEDULER_CONTROL_INFO, Buffer.from([ControlState.MANUAL])));
+    t['tunnel'] = { send: () => { throw new Error('Tunnel is closed'); } } as never;
+    t.connected = true;
+    expect(() => t.setMode('off')).toThrow(DeviRegError);
+    expect(() => t.setTargetTemperature(21)).toThrow(DeviRegError);
   });
 });
 

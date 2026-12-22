@@ -2,7 +2,7 @@
  * Pairing helpers shared by the Homebridge UI server and the CLI: they turn
  * pairing errors into messages a user can act on.
  */
-import { AppClosedConnection, CannotConnect, DeviRegError, InvalidOtp, KeyNotAccepted, checkThermostats, generatePrivateKey, pair, parseDeviConfig, } from './api.js';
+import { AppClosedConnection, CannotConnect, DeviRegError, InvalidOtp, KeyNotAccepted, MAX_NAME, checkThermostats, generatePrivateKey, pair, parseDeviConfig, } from './api.js';
 import { silentLog } from './sdg/log.js';
 export { generatePrivateKey };
 /** A pairing problem, with a message meant for the user. */
@@ -30,7 +30,7 @@ export function describeError(err) {
 /** Pair with the DEVIsmart app; throws PairingError with a readable message. */
 export async function pairWithOtp(otp, userName, privateKey, log = silentLog) {
     try {
-        return await pair(otp, userName || 'Homebridge', { privateKey, log });
+        return await pair(otp, userName.trim().slice(0, MAX_NAME) || 'Homebridge', { privateKey, log });
     }
     catch (err) {
         log.warn(`Pairing failed: ${err.message}`);

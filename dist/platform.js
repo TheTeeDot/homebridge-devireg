@@ -2,6 +2,8 @@ import { DeviRegHouse, isHexKey } from './api.js';
 import { ThermostatAccessory } from './accessory.js';
 import { MatterThermostat } from './matter.js';
 import { PLATFORM_NAME, PLUGIN_NAME } from './settings.js';
+/** Longest offlineAfter honoured, in minutes. */
+const MAX_OFFLINE_AFTER = 24 * 60;
 /**
  * Grid servers to use instead of DNS, as "host:port,host:port". For testing
  * against a simulated grid only.
@@ -84,7 +86,7 @@ export class DeviRegPlatform {
             const heaterPower = Number(room.heaterPower);
             out.push({
                 peerId,
-                name: room.name?.trim() || `Thermostat ${index + 1}`,
+                name: String(room.name ?? '').trim() || `Thermostat ${index + 1}`,
                 ...(Number.isFinite(heaterPower) && heaterPower > 0 && { heaterPower }),
             });
         });
@@ -98,8 +100,10 @@ export class DeviRegPlatform {
             : null;
         const offlineAfter = Number(this.config.offlineAfter ?? 2);
         if (house && Number.isFinite(offlineAfter) && offlineAfter >= 0) {
+            // Capped at a day: a timer longer than about 24.8 days fires at once
+            const grace = Math.round(Math.min(offlineAfter, MAX_OFFLINE_AFTER) * 60_000);
             for (const thermostat of house.thermostats.values()) {
-                thermostat.offlineGrace = Math.round(offlineAfter * 60_000);
+                thermostat.offlineGrace = grace;
             }
         }
         this.house = house;

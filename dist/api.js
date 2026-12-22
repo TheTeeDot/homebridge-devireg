@@ -76,6 +76,10 @@ export const STATE_SETPOINT = new Map([
     [ControlState.AT_HOME_OVERRIDE, Code.SCHEDULER_SETPOINT_TEMPORARY],
 ]);
 const HEX_KEY = /^[0-9a-fA-F]{64}$/;
+/** A house has a handful of thermostats; more is a broken or hostile file. */
+const MAX_ROOMS = 32;
+/** Longest room, house or client name kept. */
+export const MAX_NAME = 64;
 /** True for a 32-byte key written as 64 hex characters. */
 export function isHexKey(value) {
     return typeof value === 'string' && HEX_KEY.test(value.trim());
@@ -106,6 +110,9 @@ export function parseDeviConfig(text) {
         throw new DeviRegError('privateKey must be 64 hex characters');
     }
     const rawRooms = Array.isArray(obj.rooms) ? obj.rooms : [];
+    if (rawRooms.length > MAX_ROOMS) {
+        throw new DeviRegError(`more than ${MAX_ROOMS} rooms`);
+    }
     const rooms = rawRooms.map((room, index) => {
         if (!room || typeof room !== 'object') {
             throw new DeviRegError('rooms must be a list of objects');
@@ -115,12 +122,15 @@ export function parseDeviConfig(text) {
         if (!isHexKey(peerId)) {
             throw new DeviRegError(`room ${index + 1} has no valid devicePeerID`);
         }
-        return { peerId: peerId.toLowerCase(), name: String(r.name ?? r.roomName ?? `Thermostat ${index + 1}`) };
+        return {
+            peerId: peerId.toLowerCase(),
+            name: String(r.name ?? r.roomName ?? `Thermostat ${index + 1}`).slice(0, MAX_NAME),
+        };
     });
     if (!rooms.length) {
         throw new DeviRegError('no rooms');
     }
-    return { privateKey: key.toLowerCase(), houseName: String(obj.houseName ?? 'DEVIreg'), rooms };
+    return { privateKey: key.toLowerCase(), houseName: String(obj.houseName ?? 'DEVIreg').slice(0, MAX_NAME), rooms };
 }
 function logConfigFailure(grid, log) {
     const calls = grid.incomingCalls.map(([peer, protocol]) => `${peer.slice(0, 8)}… (${protocol})`).join(', ');
@@ -209,14 +219,15 @@ export async function pair(otp, userName, { servers, log = silentLog, privateKey
     // The house comes from the phone: keep only well-formed rooms, as strings
     const rooms = (Array.isArray(config?.rooms) ? config.rooms : [])
         .filter((room) => room && isHexKey(room.peerId))
+        .slice(0, MAX_ROOMS)
         .map((room) => ({
         peerId: String(room.peerId).trim().toLowerCase(),
-        name: typeof room.roomName === 'string' ? room.roomName.slice(0, 64) : '',
+        name: typeof room.roomName === 'string' ? room.roomName.slice(0, MAX_NAME) : '',
     }));
     if (!rooms.length) {
         throw new DeviRegError('The shared house has no DEVIreg Smart thermostats');
     }
-    const houseName = typeof config?.houseName === 'string' && config.houseName ? config.houseName.slice(0, 64) : 'DEVIreg';
+    const houseName = typeof config?.houseName === 'string' && config.houseName ? config.houseName.slice(0, MAX_NAME) : 'DEVIreg';
     return { privateKey: key.toString('hex'), houseName, rooms };
 }
 /** "45 s", "2 min" or "3 h 5 min", for the log. */
@@ -553,7 +564,14 @@ export class Thermostat extends EventEmitter {
         if (!this.tunnel || !this.connected) {
             throw new DeviRegError(`${this.name} is not connected`);
         }
-        this.tunnel.send(data);
+        try {
+            this.tunnel.send(data);
+        }
+        catch (err) {
+            // A tunnel that just dropped: report it like "not connected", so
+            // HomeKit and Matter answer with a communication error
+            throw new DeviRegError(`${this.name} is not connected: ${err.message}`);
+        }
     }
     /** Record what we just told the thermostat, until it reports back. */
     assume(code, value) {
