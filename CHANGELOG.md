@@ -7,6 +7,8 @@ notes of its section.
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-23
+
 ### Fixed
 
 - A command sent just as a thermostat's connection dropped now fails as "not connected", so Apple Home shows a communication error, instead of an unexpected error in the log.
@@ -58,6 +60,7 @@ First release (0.1.0 was never published, and 0.1.1 was withdrawn from npm and r
 
 - Writes to the thermostat are limited to the settings the DEVIsmart app changes, at their exact sizes; setpoints outside 5 to 35 °C are refused. The thermostat does not check what it is sent, so a malformed write could corrupt its configuration.
 
-[Unreleased]: https://github.com/TheTeeDot/homebridge-devireg/compare/v0.1.3...HEAD
+[Unreleased]: https://github.com/TheTeeDot/homebridge-devireg/compare/v0.1.4...HEAD
+[0.1.4]: https://github.com/TheTeeDot/homebridge-devireg/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/TheTeeDot/homebridge-devireg/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/TheTeeDot/homebridge-devireg/releases/tag/v0.1.2
