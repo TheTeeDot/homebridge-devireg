@@ -287,6 +287,27 @@ describe('against a fake grid', () => {
     }
   });
 
+  it('drops a tunnel that receives a replayed message', async () => {
+    const thermostat = new FakeThermostat(packet(Code.HEATING_TEMPERATURE_ROOM, int16(2150)));
+    grid = new FakeGrid(thermostat);
+    const servers = await grid.start();
+    const house = new DeviRegHouse(generatePrivateKey().toString('hex'), [{ peerId: thermostat.peerId, name: 'Bath' }], {
+      servers,
+    });
+    const t = house.thermostats.get(thermostat.peerId)!;
+    try {
+      house.start();
+      await vi.waitFor(() => expect(t.roomTemperature).toBe(21.5), { timeout: 5_000 });
+      thermostat.push(packet(Code.HEATING_TEMPERATURE_ROOM, int16(2300)));
+      await vi.waitFor(() => expect(t.roomTemperature).toBe(23), { timeout: 5_000 });
+      thermostat.tunnels[0].replayLast();
+      await vi.waitFor(() => expect(t.lastError).toContain('Replayed message'), { timeout: 5_000 });
+      expect(t.roomTemperature).toBe(23);
+    } finally {
+      await house.stop();
+    }
+  });
+
   it('leaves no offline timer running after stop', async () => {
     const thermostat = new FakeThermostat(packet(Code.HEATING_TEMPERATURE_ROOM, int16(2150)));
     grid = new FakeGrid(thermostat);

@@ -95,7 +95,8 @@
         "title": "Private key",
         "type": "string",
         "pattern": "^[0-9a-fA-F]{64}$",
-        "description": "Filled in by pairing."
+        "description": "Filled in by pairing. Anyone with this key can control your heating through the Danfoss cloud: keep it, config.json and Homebridge backups private.",
+        "x-schema-form": { "type": "password" }
       },
       "houseName": {
         "title": "House",

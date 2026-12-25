@@ -111,7 +111,16 @@ export class ServerTunnel {
     const nonce = this.nextNonce('CurveCP-server-M');
     const size = Buffer.alloc(2);
     size.writeUInt16BE(data.length);
-    this.writePacket('MESG', Buffer.concat([nonce.subarray(16), boxAfter(Buffer.concat([size, data]), nonce, this.key)]));
+    this.lastMessage = Buffer.concat([nonce.subarray(16), boxAfter(Buffer.concat([size, data]), nonce, this.key)]);
+    this.writePacket('MESG', this.lastMessage);
+  }
+
+  /** The last encrypted message sent, for replaying it like an attacker on the path. */
+  lastMessage: Buffer | null = null;
+
+  replayLast(): void {
+    assert(this.lastMessage);
+    this.writePacket('MESG', this.lastMessage);
   }
 
   async recv(): Promise<Buffer> {

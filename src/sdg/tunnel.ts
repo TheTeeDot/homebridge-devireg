@@ -49,6 +49,13 @@ const GRID_CERTIFICATE = Buffer.concat([
 
 export const DEFAULT_TIMEOUT = 15_000;
 
+/**
+ * How many received nonces a tunnel remembers to spot a replayed message. A
+ * correct peer never repeats a nonce, so a repeat can only be a replay by
+ * someone on the path (the relay, or a man in the middle).
+ */
+const REPLAY_WINDOW = 4096;
+
 /** Splits a TCP stream into length-prefixed frames. */
 export class FrameReader {
   private buffer: Buffer = Buffer.alloc(0);
@@ -147,6 +154,8 @@ function connect(host: string, port: number, timeout: number): Promise<net.Socke
 export class Tunnel {
   private nonce = 0n;
   private key: Buffer | null = null;
+  /** Nonces of recent messages received, oldest first in insertion order. */
+  private readonly seenNonces = new Set<string>();
   private readonly reader: FrameReader;
   /** The other side's long-term public key (its peer ID). */
   remoteKey: Buffer = Buffer.alloc(32);
@@ -464,6 +473,15 @@ export class Tunnel {
       const [command, payload] = await this.readPacket();
       if (command === CMD_MESG) {
         const plain = this.decrypt(payload, this.recvPrefix);
+        // Checked after decrypting, so only an authentic message counts
+        const nonce = payload.subarray(0, 8).toString('hex');
+        if (this.seenNonces.has(nonce)) {
+          throw new ProtocolError('Replayed message');
+        }
+        this.seenNonces.add(nonce);
+        if (this.seenNonces.size > REPLAY_WINDOW) {
+          this.seenNonces.delete(this.seenNonces.values().next().value!);
+        }
         const size = plain.readUInt16BE(0);
         return plain.subarray(2, 2 + size);
       }
