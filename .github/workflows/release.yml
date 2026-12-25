@@ -21,8 +21,31 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  npm:
+  # Checks and builds with the dev dependencies, without the token that can
+  # publish: a compromised dev dependency (TypeScript, vitest and theirs) then
+  # can't publish to npm.
+  verify:
     if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - name: Check dist/ is up to date
+        run: test -z "$(git status --porcelain -- dist)" || (git status --short -- dist; echo "Run npm run build and commit dist/"; exit 1)
+
+  npm:
+    needs: verify
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -58,23 +81,16 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "is_new=$is_new" >> "$GITHUB_OUTPUT"
-      # No dependency install scripts in the job that can publish
-      - run: npm ci --ignore-scripts
-        if: steps.check.outputs.is_new == 'true'
-      - run: npm run build
-        if: steps.check.outputs.is_new == 'true'
-      - name: Check dist/ is up to date
-        if: steps.check.outputs.is_new == 'true'
-        run: test -z "$(git status --porcelain -- dist)" || (git status --short -- dist; echo "Run npm run build and commit dist/"; exit 1)
-      # Runs the typecheck, tests and build first, through "prepublishOnly"
+      # Nothing is installed here and no package scripts run: the package is the
+      # committed dist/, which the verify job checked against the source
       - name: Publish to npm
         if: steps.check.outputs.is_new == 'true'
         env:
           VERSION: ${{ steps.check.outputs.version }}
         run: |
           case "$VERSION" in
-            *-*) npm publish --provenance --access public --tag beta ;;
-            *) npm publish --provenance --access public ;;
+            *-*) npm publish --ignore-scripts --provenance --access public --tag beta ;;
+            *) npm publish --ignore-scripts --provenance --access public ;;
           esac
 
   release:

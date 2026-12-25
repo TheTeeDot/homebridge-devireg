@@ -7,6 +7,12 @@ notes of its section.
 
 ## [Unreleased]
 
+### Security
+
+- A replayed message on a connection (the same encrypted message sent twice, which only someone on the path could do) now drops the connection instead of being applied again.
+- The private key is masked in the settings form, with a note that it controls the heating and must be kept private.
+- The release workflow runs the type check, tests and build in a job without the npm publishing token. The job that publishes installs nothing and runs no package scripts.
+
 ## [0.1.4] - 2026-12-23
 
 ### Fixed

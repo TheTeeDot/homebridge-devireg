@@ -21,7 +21,10 @@ is published to npm under the `beta` tag and marked as a pre-release on GitHub.
 2. Merge it once CI passes. That is the release: the Release workflow sees a
    version npm does not have, runs the checks again, publishes it to npm with
    provenance, then creates the `vx.y.z` tag and the GitHub release with the
-   notes from `CHANGELOG.md`.
+   notes from `CHANGELOG.md`. The checks run in a job without the npm token;
+   the job that publishes installs nothing and runs no package scripts, so a
+   compromised dev dependency can't publish. It publishes the committed
+   `dist/`, which the checks compare with a fresh build.
 
 Nothing is published while the version in `package.json` is already on npm,
 so other pull requests can be merged at any time.
