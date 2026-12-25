@@ -7,6 +7,8 @@ notes of its section.
 
 ## [Unreleased]
 
+## [0.1.5] - 2026-12-25
+
 ### Security
 
 - A replayed message on a connection (the same encrypted message sent twice, which only someone on the path could do) now drops the connection instead of being applied again.
@@ -66,7 +68,8 @@ First release (0.1.0 was never published, and 0.1.1 was withdrawn from npm and r
 
 - Writes to the thermostat are limited to the settings the DEVIsmart app changes, at their exact sizes; setpoints outside 5 to 35 °C are refused. The thermostat does not check what it is sent, so a malformed write could corrupt its configuration.
 
-[Unreleased]: https://github.com/TheTeeDot/homebridge-devireg/compare/v0.1.4...HEAD
+[Unreleased]: https://github.com/TheTeeDot/homebridge-devireg/compare/v0.1.5...HEAD
+[0.1.5]: https://github.com/TheTeeDot/homebridge-devireg/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/TheTeeDot/homebridge-devireg/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/TheTeeDot/homebridge-devireg/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/TheTeeDot/homebridge-devireg/releases/tag/v0.1.2
